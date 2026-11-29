@@ -24,9 +24,6 @@ object AirCastCameraBridge {
         engine().startStreaming(host, port, sessionToken)
 
     @Keep @JvmStatic
-    fun updateSessionToken(token: String) = engine().updateSessionToken(token)
-
-    @Keep @JvmStatic
     fun stopStreaming() = engine().stopStreaming()
 
     @Keep @JvmStatic
