@@ -494,6 +494,90 @@ extension type AirCastCameraBridge._(jni$_.JObject _$this)
     _focusAt(_$$classRef.pointer, _id_focusAt.pointer, f, f1).check();
   }
 
+  static final _id_syncPipParams = _class.staticMethodId(
+    r'syncPipParams',
+    r'()V',
+  );
+
+  static final _syncPipParams =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JThrowablePtr Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+              )
+            >
+          >('globalEnv_CallStaticVoidMethod')
+          .asFunction<
+            jni$_.JThrowablePtr Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+            )
+          >();
+
+  /// from: `public fun syncPipParams(): kotlin.Unit`
+  static void syncPipParams() {
+    final _$$classRef = _class.reference;
+    _syncPipParams(_$$classRef.pointer, _id_syncPipParams.pointer).check();
+  }
+
+  static final _id_enterPipMode = _class.staticMethodId(
+    r'enterPipMode',
+    r'()Z',
+  );
+
+  static final _enterPipMode =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JniResult Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+              )
+            >
+          >('globalEnv_CallStaticBooleanMethod')
+          .asFunction<
+            jni$_.JniResult Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+            )
+          >();
+
+  /// from: `public fun enterPipMode(): kotlin.Boolean`
+  static core$_.bool enterPipMode() {
+    final _$$classRef = _class.reference;
+    return _enterPipMode(_$$classRef.pointer, _id_enterPipMode.pointer).boolean;
+  }
+
+  static final _id_readIsInPipMode = _class.staticMethodId(
+    r'readIsInPipMode',
+    r'()Z',
+  );
+
+  static final _readIsInPipMode =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JniResult Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+              )
+            >
+          >('globalEnv_CallStaticBooleanMethod')
+          .asFunction<
+            jni$_.JniResult Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+            )
+          >();
+
+  /// from: `public fun readIsInPipMode(): kotlin.Boolean`
+  static core$_.bool readIsInPipMode() {
+    final _$$classRef = _class.reference;
+    return _readIsInPipMode(
+      _$$classRef.pointer,
+      _id_readIsInPipMode.pointer,
+    ).boolean;
+  }
+
   static final _id_readTextureId = _class.staticMethodId(
     r'readTextureId',
     r'()J',

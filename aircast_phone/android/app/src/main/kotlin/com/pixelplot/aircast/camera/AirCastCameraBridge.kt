@@ -49,6 +49,15 @@ object AirCastCameraBridge {
     fun focusAt(normX: Float, normY: Float) = engine().focusAt(normX, normY)
 
     @Keep @JvmStatic
+    fun syncPipParams() = engine().syncPipParams()
+
+    @Keep @JvmStatic
+    fun enterPipMode(): Boolean = engine().enterPipMode()
+
+    @Keep @JvmStatic
+    fun readIsInPipMode(): Boolean = engine().readIsInPipMode()
+
+    @Keep @JvmStatic
     fun readTextureId(): Long = engine().readTextureId()
 
     @Keep @JvmStatic

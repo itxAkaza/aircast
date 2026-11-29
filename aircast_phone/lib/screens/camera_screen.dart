@@ -13,6 +13,72 @@ class CameraScreen extends StatelessWidget {
     final cam = Get.put(CameraStreamController());
 
     return Obx(() {
+      final streaming = cam.isStreaming.value;
+      final texId = cam.textureId.value;
+      final rot = cam.previewRotation.value;
+      final isPortraitSensor = rot == 90 || rot == 270;
+
+      // Floating Picture-in-Picture Window Layout
+      if (cam.isInPipMode.value) {
+        return Scaffold(
+          backgroundColor: Colors.black,
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (texId >= 0)
+                Center(
+                  child: AspectRatio(
+                    aspectRatio: isPortraitSensor ? 9 / 16 : 16 / 9,
+                    child: Transform(
+                      alignment: Alignment.center,
+                      transform: Matrix4.diagonal3Values(
+                        cam.mirrorHorizontal.value ? -1.0 : 1.0,
+                        1.0,
+                        1.0,
+                      ),
+                      child: RotatedBox(
+                        quarterTurns: rot ~/ 90,
+                        child: Texture(textureId: texId),
+                      ),
+                    ),
+                  ),
+                ),
+              Positioned(
+                top: 6,
+                left: 6,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.circle,
+                        size: 7,
+                        color: streaming ? Colors.greenAccent : Colors.white54,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        streaming ? '${cam.sentFps.value} FPS' : 'PREVIEW',
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 9,
+                          fontWeight: FontWeight.w600,
+                          color: streaming ? Colors.greenAccent : Colors.white70,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+
       // 1-Tap OLED Blackout Mode (keeps camera alive while screen looks off)
       if (cam.isBlackoutMode.value) {
         return GestureDetector(
@@ -26,7 +92,7 @@ class CameraScreen extends StatelessWidget {
                   const Icon(Icons.nightlight_round, color: Colors.white12, size: 36),
                   const SizedBox(height: 10),
                   Text(
-                    cam.isStreaming.value
+                    streaming
                         ? 'AirCast Streaming (${cam.sentFps.value} FPS)'
                         : 'OLED Blackout Active',
                     style: const TextStyle(color: Colors.white24, fontSize: 13),
@@ -44,10 +110,6 @@ class CameraScreen extends StatelessWidget {
       }
 
       final connected = client.isConnected.value;
-      final streaming = cam.isStreaming.value;
-      final texId = cam.textureId.value;
-      final rot = cam.previewRotation.value;
-      final isPortraitSensor = rot == 90 || rot == 270;
 
       return Scaffold(
         backgroundColor: const Color(0xFF0E0E10),
@@ -55,6 +117,11 @@ class CameraScreen extends StatelessWidget {
           backgroundColor: const Color(0xFF16161A),
           title: const Text('AirCast Camera — Phase 3C'),
           actions: [
+            IconButton(
+              tooltip: 'Picture-in-Picture',
+              icon: const Icon(Icons.picture_in_picture_alt_rounded),
+              onPressed: cam.isCameraReady.value ? cam.enterPipMode : null,
+            ),
             IconButton(
               tooltip: 'OLED Blackout Mode',
               icon: const Icon(Icons.brightness_2_outlined),

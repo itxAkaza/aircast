@@ -151,11 +151,13 @@ class AirCastCameraEngine {
     fun attach(activity: Activity, registry: TextureRegistry) {
         activityRef = activity
         textureRegistry = registry
+        syncPipParams()
     }
 
     fun detach() {
         stopStreaming()
         stopCamera()
+        inPipMode.set(false)
         activityRef = null
         textureRegistry = null
     }
@@ -401,13 +403,19 @@ class AirCastCameraEngine {
     }
 
     // Picture-in-Picture (Android 8.0+ / Android 12+ Auto-Enter)
+    private fun currentPipAspectRatio(): Rational {
+        val rot = previewRotation.get()
+        return if (rot == 90 || rot == 270) Rational(9, 16) else Rational(16, 9)
+    }
+
     fun syncPipParams() {
         val act = activityRef ?: return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (!act.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
         mainHandler.post {
             try {
                 val builder = PictureInPictureParams.Builder()
-                    .setAspectRatio(Rational(16, 9))
+                    .setAspectRatio(currentPipAspectRatio())
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     builder.setAutoEnterEnabled(streamingActive.get())
                     builder.setSeamlessResizeEnabled(true)
@@ -426,7 +434,7 @@ class AirCastCameraEngine {
         mainHandler.post {
             try {
                 val builder = PictureInPictureParams.Builder()
-                    .setAspectRatio(Rational(16, 9))
+                    .setAspectRatio(currentPipAspectRatio())
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     builder.setAutoEnterEnabled(streamingActive.get())
                     builder.setSeamlessResizeEnabled(true)
@@ -557,6 +565,7 @@ class AirCastCameraEngine {
             producer.setSize(res.width, res.height)
             request.setTransformationInfoListener(mainExec) { info ->
                 previewRotation.set(info.rotationDegrees)
+                syncPipParams()
             }
             val surface: Surface = producer.surface
             request.provideSurface(surface, mainExec) {}
@@ -588,6 +597,7 @@ class AirCastCameraEngine {
             val cam = provider.bindToLifecycle(lifecycleOwner, entry.selector, preview, analysis)
             activeCamera = cam
             previewRotation.set(cam.cameraInfo.sensorRotationDegrees)
+            syncPipParams()
             if (torchEnabled.get() && cam.cameraInfo.hasFlashUnit()) {
                 cam.cameraControl.enableTorch(true)
             } else {
@@ -616,12 +626,10 @@ class AirCastCameraEngine {
             fillNv21(image, nv21)
             updateEma(convUs, (System.nanoTime() - t0) / 1000L)
 
-            // If encoder thread is still compressing the previous frame, drop this one immediately
             if (!encBusy.compareAndSet(false, true)) {
                 droppedCount.incrementAndGet()
                 return
             }
-            // Hand nv21Bufs[nv21Idx] exclusively to encodeExecutor; next frame writes to the other slot
             nv21Idx = nv21Idx xor 1
 
             val q = effectiveJpegQuality.get().coerceIn(40, 95)

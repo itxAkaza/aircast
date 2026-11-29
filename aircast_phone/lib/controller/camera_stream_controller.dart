@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:jni/jni.dart';
 import 'package:shared_protocol/shared_protocol.dart';
 import '../native/camera_bridge.g.dart';
 import 'client_controller.dart';
 
-class CameraStreamController extends GetxController {
+class CameraStreamController extends GetxController with WidgetsBindingObserver {
   final ClientController client = Get.find<ClientController>();
 
   final RxInt textureId = (-1).obs;
@@ -14,6 +15,7 @@ class CameraStreamController extends GetxController {
   final RxBool isCameraReady = false.obs;
   final RxBool isStreaming = false.obs;
   final RxBool isBlackoutMode = false.obs;
+  final RxBool isInPipMode = false.obs;
 
   final Rx<VideoPreset> preset = VideoPreset.balanced.obs;
   final RxInt jpegQuality = 75.obs;
@@ -48,6 +50,7 @@ class CameraStreamController extends GetxController {
   @override
   void onInit() {
     super.onInit();
+    WidgetsBinding.instance.addObserver(this);
 
     _connWorker = ever(client.isConnected, (bool connected) {
       if (!connected && isStreaming.value) {
@@ -72,6 +75,7 @@ class CameraStreamController extends GetxController {
       droppedFrames.value = AirCastCameraBridge.readDroppedTotal();
       effectiveQuality.value = AirCastCameraBridge.readEffectiveQuality();
       previewRotation.value = AirCastCameraBridge.readPreviewRotation();
+      _syncPipStateFromNative();
       convMs.value = AirCastCameraBridge.readConvUs() / 1000.0;
       jpegMs.value = AirCastCameraBridge.readJpegUs() / 1000.0;
       sendMs.value = AirCastCameraBridge.readSendUs() / 1000.0;
@@ -90,6 +94,24 @@ class CameraStreamController extends GetxController {
         statusText.value = errStr;
       }
     });
+  }
+
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    if (Platform.isAndroid) {
+      _syncPipStateFromNative();
+    }
+  }
+
+  void _syncPipStateFromNative() {
+    final pip = AirCastCameraBridge.readIsInPipMode();
+    if (isInPipMode.value != pip) {
+      isInPipMode.value = pip;
+      if (pip) {
+        isBlackoutMode.value = false;
+      }
+    }
   }
 
   @override
@@ -195,6 +217,16 @@ class CameraStreamController extends GetxController {
     statusText.value = reason;
   }
 
+  void enterPipMode() {
+    if (!Platform.isAndroid) return;
+    final ok = AirCastCameraBridge.enterPipMode();
+    if (ok) {
+      isBlackoutMode.value = false;
+    } else {
+      statusText.value = 'Picture-in-Picture not supported on this device';
+    }
+  }
+
   Future<void> selectLens(int index) async {
     if (index < 0 || index >= lensLabels.length) return;
     activeLensIndex.value = index;
@@ -261,6 +293,7 @@ class CameraStreamController extends GetxController {
 
   @override
   void onClose() {
+    WidgetsBinding.instance.removeObserver(this);
     _statsTimer?.cancel();
     _connWorker?.dispose();
     if (Platform.isAndroid) {
