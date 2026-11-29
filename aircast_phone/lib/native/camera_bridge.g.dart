@@ -246,6 +246,40 @@ extension type AirCastCameraBridge._(jni$_.JObject _$this)
     ).boolean;
   }
 
+  static final _id_updateSessionToken = _class.staticMethodId(
+    r'updateSessionToken',
+    r'(Ljava/lang/String;)V',
+  );
+
+  static final _updateSessionToken =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JThrowablePtr Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<(jni$_.Pointer<jni$_.Void>,)>,
+              )
+            >
+          >('globalEnv_CallStaticVoidMethod')
+          .asFunction<
+            jni$_.JThrowablePtr Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              jni$_.Pointer<jni$_.Void>,
+            )
+          >();
+
+  /// from: `public fun updateSessionToken(token: kotlin.String): kotlin.Unit`
+  static void updateSessionToken(jni$_.JString string) {
+    final _$$classRef = _class.reference;
+    final _$string = string.reference;
+    _updateSessionToken(
+      _$$classRef.pointer,
+      _id_updateSessionToken.pointer,
+      _$string.pointer,
+    ).check();
+  }
+
   static final _id_stopStreaming = _class.staticMethodId(
     r'stopStreaming',
     r'()V',

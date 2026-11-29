@@ -12,7 +12,6 @@ import android.hardware.camera2.CaptureRequest
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.Range
 import android.util.Rational
 import android.util.Size
@@ -39,6 +38,8 @@ import androidx.lifecycle.LifecycleOwner
 import io.flutter.view.TextureRegistry
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -53,9 +54,10 @@ import java.util.concurrent.atomic.AtomicReference
 class AirCastCameraEngine {
 
     companion object {
-        private const val PROTOCOL_VERSION: Byte = 1
+        private const val PROTOCOL_VERSION: Byte = 2
         private const val TYPE_AUTH: Byte = 0x01
         private const val TYPE_JPEG_FRAME: Byte = 0x02
+        private const val TYPE_AUTH_ACK: Byte = 0x03
         private const val HEADER_SIZE = 26
         private const val FLAG_FRONT_CAMERA = 1 shl 0
         private const val FLAG_MIRROR_HORIZONTAL = 1 shl 1
@@ -86,13 +88,14 @@ class AirCastCameraEngine {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val analysisExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "AirCast-Analysis").apply { priority = Thread.NORM_PRIORITY + 1 }
+        Thread(r, "AirCast-Analysis").apply { priority = Thread.NORM_PRIORITY }
     }
     private val encodeExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "AirCast-Encode").apply { priority = Thread.NORM_PRIORITY + 1 }
+        Thread(r, "AirCast-Encode").apply { priority = Thread.NORM_PRIORITY }
     }
 
     @Volatile private var activityRef: Activity? = null
+    @Volatile private var serviceLifecycleOwner: LifecycleOwner? = null
     @Volatile private var textureRegistry: TextureRegistry? = null
     @Volatile private var surfaceProducer: TextureRegistry.SurfaceProducer? = null
     @Volatile private var cameraProvider: ProcessCameraProvider? = null
@@ -165,6 +168,13 @@ class AirCastCameraEngine {
         inPipMode.set(false)
         activityRef = null
         textureRegistry = null
+    }
+
+    fun setServiceLifecycleOwner(owner: LifecycleOwner?) {
+        serviceLifecycleOwner = owner
+        if (previewRunning.get()) {
+            mainHandler.post { bindCameraUseCases() }
+        }
     }
 
     fun hasCameraPermission(): Boolean {
@@ -306,10 +316,21 @@ class AirCastCameraEngine {
         senderRunning.set(true)
         val gen = senderGen.incrementAndGet()
         senderThread = Thread({ senderLoop(gen) }, "AirCast-VideoSender-$gen").apply {
-            priority = Thread.NORM_PRIORITY + 1
+            priority = Thread.NORM_PRIORITY
             start()
         }
         return true
+    }
+
+    fun updateSessionToken(token: String) {
+        val t = token.trim()
+        if (t.isEmpty() || t == currentSessionToken) return
+        currentSessionToken = t
+        if (streamingActive.get()) {
+            try {
+                videoSocket?.close()
+            } catch (_: Exception) {}
+        }
     }
 
     fun stopStreaming() {
@@ -604,7 +625,7 @@ class AirCastCameraEngine {
     @OptIn(ExperimentalCamera2Interop::class)
     private fun bindCameraUseCases() {
         val act = activityRef ?: return
-        val lifecycleOwner = act as? LifecycleOwner ?: return
+        val lifecycleOwner = serviceLifecycleOwner ?: (act as? LifecycleOwner) ?: return
         val provider = cameraProvider ?: return
         val producer = surfaceProducer ?: return
         if (lenses.isEmpty()) return
@@ -693,7 +714,7 @@ class AirCastCameraEngine {
             if (!streamingActive.get()) return
 
             val rotation = image.imageInfo.rotationDegrees
-            val timestampMs = SystemClock.elapsedRealtime()
+            val timestampMs = System.currentTimeMillis()
 
             val t0 = System.nanoTime()
             val needed = w * h * 3 / 2
@@ -817,8 +838,18 @@ class AirCastCameraEngine {
         return true
     }
 
+    private fun readFully(input: InputStream, buf: ByteArray, len: Int) {
+        var offset = 0
+        while (offset < len) {
+            val read = input.read(buf, offset, len - offset)
+            if (read < 0) throw EOFException("Stream closed while waiting for auth ACK")
+            offset += read
+        }
+    }
+
     private fun senderLoop(gen: Int) {
         val headerBuf = ByteBuffer.allocate(HEADER_SIZE).order(ByteOrder.BIG_ENDIAN)
+        val ackBuf = ByteArray(HEADER_SIZE + 1)
 
         while (senderRunning.get() && senderGen.get() == gen) {
             var socket: Socket? = null
@@ -826,23 +857,44 @@ class AirCastCameraEngine {
                 socket = Socket()
                 socket.tcpNoDelay = true
                 socket.sendBufferSize = 96 * 1024
-                socket.trafficClass = 0x28
                 socket.connect(InetSocketAddress(currentHost, currentPort), 4000)
                 videoSocket = socket
 
                 val out = BufferedOutputStream(socket.getOutputStream(), 96 * 1024)
 
-                // Step 1: Authenticate Port 4821 with active sessionToken
+                // Step 1: Authenticate Port 4821 with active sessionToken & verify 27-byte ACK
                 val tokenBytes = currentSessionToken.toByteArray(Charsets.UTF_8)
                 writePacket(
                     out, headerBuf,
                     type = TYPE_AUTH,
                     seq = 0,
-                    timestampMs = SystemClock.elapsedRealtime(),
+                    timestampMs = System.currentTimeMillis(),
                     width = 0, height = 0, rotation = 0, flags = 0,
                     payload = tokenBytes
                 )
                 out.flush()
+
+                socket.soTimeout = 4000
+                readFully(socket.getInputStream(), ackBuf, HEADER_SIZE + 1)
+                socket.soTimeout = 0
+
+                val ackHeader = ByteBuffer.wrap(ackBuf, 0, HEADER_SIZE).order(ByteOrder.BIG_ENDIAN)
+                val ackVer = ackHeader.get()
+                val ackType = ackHeader.get()
+                val ackPayloadLen = ackHeader.getInt(22)
+                val ackOk = ackBuf[HEADER_SIZE] == 1.toByte()
+
+                if (ackVer != PROTOCOL_VERSION || ackType != TYPE_AUTH_ACK || ackPayloadLen != 1 || !ackOk) {
+                    lastError.set("Video auth rejected by PC")
+                    try {
+                        socket.close()
+                    } catch (_: Exception) {}
+                    if (videoSocket === socket) videoSocket = null
+                    try {
+                        Thread.sleep(1000)
+                    } catch (_: InterruptedException) {}
+                    continue
+                }
                 lastError.set("")
 
                 // Step 2: Pump latest JPEG frames with adaptive quality backoff

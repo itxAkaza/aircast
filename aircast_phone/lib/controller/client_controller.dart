@@ -102,6 +102,14 @@ class ClientController extends GetxController {
         timeout: const Duration(seconds: 4),
       );
       socket.setOption(SocketOption.tcpNoDelay, true);
+      if (socket.remoteAddress.type == InternetAddressType.IPv4) {
+        try {
+          // Android/Linux IPPROTO_IP (levelIPv4), IP_TOS = 1, DSCP EF = 0xB8 (Voice WMM AC_VO)
+          socket.setRawOption(
+            RawSocketOption.fromInt(RawSocketOption.levelIPv4, 1, 0xB8),
+          );
+        } catch (_) {}
+      }
       _socket = socket;
       _lastServerActivity = DateTime.now();
 
@@ -129,6 +137,7 @@ class ClientController extends GetxController {
 
       sendControl({
         'cmd': 'handshake',
+        'v': AirCastConstants.protocolVersion,
         'token': cleanToken,
         'device': Platform.localHostname,
       });
@@ -168,11 +177,11 @@ class ClientController extends GetxController {
     }
   }
 
-  bool sendAudioFrame(Uint8List pcmBytes) {
+  bool sendAudioFrame(Uint8List pcmBytes, {int? timestampMs}) {
     final socket = _socket;
     if (!isConnected.value || socket == null) return false;
     try {
-      socket.add(PacketFramer.encode(PacketType.audio, pcmBytes));
+      socket.add(PacketFramer.encodeAudio(pcmBytes, timestampMs: timestampMs));
       return true;
     } catch (e) {
       log('Audio send error: $e');
@@ -205,7 +214,7 @@ class ClientController extends GetxController {
             : 'Connected to ${serverName.value}');
         sendPing(manual: !wasReconnecting);
       } else {
-        // Wrong PIN (e.g. Desktop restarted with a new PIN) — stop retrying
+        // Wrong PIN or version mismatch — stop retrying
         log('Handshake rejected: ${msg['error']} — scan new QR code');
         disconnect();
       }
