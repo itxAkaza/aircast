@@ -12,6 +12,8 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
 
   final RxInt textureId = (-1).obs;
   final RxInt previewRotation = 90.obs;
+  final RxInt actualWidth = 1280.obs;
+  final RxInt actualHeight = 720.obs;
   final RxBool isCameraReady = false.obs;
   final RxBool isStreaming = false.obs;
   final RxBool isBlackoutMode = false.obs;
@@ -21,6 +23,10 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
   final RxInt jpegQuality = 75.obs;
   final RxInt effectiveQuality = 75.obs;
   final RxBool mirrorHorizontal = false.obs;
+  final RxBool lowLightBoost = false.obs;
+  final RxInt exposureIndex = 0.obs;
+  final RxInt minExposure = 0.obs;
+  final RxInt maxExposure = 0.obs;
   final RxBool torchEnabled = false.obs;
   final RxBool hasTorch = false.obs;
   final RxDouble zoomRatio = 1.0.obs;
@@ -68,6 +74,12 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
       final cap = AirCastCameraBridge.readCapturedTotal();
       final sent = AirCastCameraBridge.readSentTotal();
       final bytes = AirCastCameraBridge.readBytesSentTotal();
+      final packedSize = AirCastCameraBridge.readFrameSize();
+
+      if (packedSize > 0) {
+        actualWidth.value = (packedSize >> 16) & 0xFFFF;
+        actualHeight.value = packedSize & 0xFFFF;
+      }
 
       captureFps.value = cap >= _lastCaptured ? (cap - _lastCaptured) : 0;
       sentFps.value = sent >= _lastSent ? (sent - _lastSent) : 0;
@@ -84,7 +96,7 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
       _lastSent = sent;
       _lastBytes = bytes;
 
-      // Refresh lens list & torch capabilities once CameraX finishes binding
+      // Refresh lens list & torch/exposure capabilities once CameraX finishes binding
       if (lensLabels.isEmpty) {
         _refreshCameraCapabilities();
       }
@@ -130,6 +142,9 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
     }
 
     final p = preset.value;
+    actualWidth.value = p.width;
+    actualHeight.value = p.height;
+
     final id = AirCastCameraBridge.startCamera(
       p.width,
       p.height,
@@ -168,6 +183,12 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
     minZoom.value = AirCastCameraBridge.readMinZoom();
     maxZoom.value = AirCastCameraBridge.readMaxZoom().clamp(1.0, 8.0);
     zoomRatio.value = zoomRatio.value.clamp(minZoom.value, maxZoom.value);
+
+    final minExp = AirCastCameraBridge.readMinExposure();
+    final maxExp = AirCastCameraBridge.readMaxExposure();
+    minExposure.value = minExp;
+    maxExposure.value = maxExp;
+    exposureIndex.value = exposureIndex.value.clamp(minExp, maxExp);
   }
 
   void startStreaming() {
@@ -235,6 +256,7 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
     mirrorHorizontal.value = isFront;
     if (isFront) torchEnabled.value = false;
     zoomRatio.value = 1.0;
+    exposureIndex.value = 0;
 
     await Future.delayed(const Duration(milliseconds: 350));
     _refreshCameraCapabilities();
@@ -242,6 +264,8 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
 
   void selectPreset(VideoPreset next) {
     preset.value = next;
+    actualWidth.value = next.width;
+    actualHeight.value = next.height;
     jpegQuality.value = next.quality;
     effectiveQuality.value = next.quality;
     AirCastCameraBridge.applyPreset(next.width, next.height, next.fps, next.quality);
@@ -259,6 +283,18 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
   void toggleMirror() {
     mirrorHorizontal.value = !mirrorHorizontal.value;
     AirCastCameraBridge.applyMirror(mirrorHorizontal.value);
+  }
+
+  void toggleLowLight() {
+    lowLightBoost.value = !lowLightBoost.value;
+    AirCastCameraBridge.applyLowLight(lowLightBoost.value);
+  }
+
+  void updateExposure(int index) {
+    if (maxExposure.value <= minExposure.value) return;
+    final clamped = index.clamp(minExposure.value, maxExposure.value);
+    exposureIndex.value = clamped;
+    AirCastCameraBridge.applyExposure(clamped);
   }
 
   void toggleTorch() {

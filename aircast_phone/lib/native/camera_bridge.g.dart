@@ -408,6 +408,68 @@ extension type AirCastCameraBridge._(jni$_.JObject _$this)
     ).check();
   }
 
+  static final _id_applyLowLight = _class.staticMethodId(
+    r'applyLowLight',
+    r'(Z)V',
+  );
+
+  static final _applyLowLight =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JThrowablePtr Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<(jni$_.Int32,)>,
+              )
+            >
+          >('globalEnv_CallStaticVoidMethod')
+          .asFunction<
+            jni$_.JThrowablePtr Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              core$_.int,
+            )
+          >();
+
+  /// from: `public fun applyLowLight(enabled: kotlin.Boolean): kotlin.Unit`
+  static void applyLowLight(core$_.bool z) {
+    final _$$classRef = _class.reference;
+    _applyLowLight(
+      _$$classRef.pointer,
+      _id_applyLowLight.pointer,
+      z ? 1 : 0,
+    ).check();
+  }
+
+  static final _id_applyExposure = _class.staticMethodId(
+    r'applyExposure',
+    r'(I)V',
+  );
+
+  static final _applyExposure =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JThrowablePtr Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<(jni$_.Int32,)>,
+              )
+            >
+          >('globalEnv_CallStaticVoidMethod')
+          .asFunction<
+            jni$_.JThrowablePtr Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              core$_.int,
+            )
+          >();
+
+  /// from: `public fun applyExposure(index: kotlin.Int): kotlin.Unit`
+  static void applyExposure(core$_.int i) {
+    final _$$classRef = _class.reference;
+    _applyExposure(_$$classRef.pointer, _id_applyExposure.pointer, i).check();
+  }
+
   static final _id_applyTorch = _class.staticMethodId(r'applyTorch', r'(Z)Z');
 
   static final _applyTorch =
@@ -603,6 +665,36 @@ extension type AirCastCameraBridge._(jni$_.JObject _$this)
   static core$_.int readTextureId() {
     final _$$classRef = _class.reference;
     return _readTextureId(_$$classRef.pointer, _id_readTextureId.pointer).long;
+  }
+
+  static final _id_readFrameSize = _class.staticMethodId(
+    r'readFrameSize',
+    r'()I',
+  );
+
+  static final _readFrameSize =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JniResult Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+              )
+            >
+          >('globalEnv_CallStaticIntMethod')
+          .asFunction<
+            jni$_.JniResult Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+            )
+          >();
+
+  /// from: `public fun readFrameSize(): kotlin.Int`
+  static core$_.int readFrameSize() {
+    final _$$classRef = _class.reference;
+    return _readFrameSize(
+      _$$classRef.pointer,
+      _id_readFrameSize.pointer,
+    ).integer;
   }
 
   static final _id_readLensCount = _class.staticMethodId(
@@ -871,6 +963,66 @@ extension type AirCastCameraBridge._(jni$_.JObject _$this)
   static core$_.double readMaxZoom() {
     final _$$classRef = _class.reference;
     return _readMaxZoom(_$$classRef.pointer, _id_readMaxZoom.pointer).float;
+  }
+
+  static final _id_readMinExposure = _class.staticMethodId(
+    r'readMinExposure',
+    r'()I',
+  );
+
+  static final _readMinExposure =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JniResult Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+              )
+            >
+          >('globalEnv_CallStaticIntMethod')
+          .asFunction<
+            jni$_.JniResult Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+            )
+          >();
+
+  /// from: `public fun readMinExposure(): kotlin.Int`
+  static core$_.int readMinExposure() {
+    final _$$classRef = _class.reference;
+    return _readMinExposure(
+      _$$classRef.pointer,
+      _id_readMinExposure.pointer,
+    ).integer;
+  }
+
+  static final _id_readMaxExposure = _class.staticMethodId(
+    r'readMaxExposure',
+    r'()I',
+  );
+
+  static final _readMaxExposure =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JniResult Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+              )
+            >
+          >('globalEnv_CallStaticIntMethod')
+          .asFunction<
+            jni$_.JniResult Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+            )
+          >();
+
+  /// from: `public fun readMaxExposure(): kotlin.Int`
+  static core$_.int readMaxExposure() {
+    final _$$classRef = _class.reference;
+    return _readMaxExposure(
+      _$$classRef.pointer,
+      _id_readMaxExposure.pointer,
+    ).integer;
   }
 
   static final _id_readEffectiveQuality = _class.staticMethodId(

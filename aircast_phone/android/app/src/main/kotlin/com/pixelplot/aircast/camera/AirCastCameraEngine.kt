@@ -104,6 +104,11 @@ class AirCastCameraEngine {
     @Volatile private var targetHeight = 720
     @Volatile private var targetFps = 30
     @Volatile private var baseJpegQuality = 75
+    @Volatile private var lowLight = false
+    @Volatile private var exposureIndex = 0
+    @Volatile private var lastW = 0
+    @Volatile private var lastH = 0
+
     private val effectiveJpegQuality = AtomicInteger(75)
     private val mirrorHorizontal = AtomicBoolean(false)
     private val torchEnabled = AtomicBoolean(false)
@@ -192,6 +197,8 @@ class AirCastCameraEngine {
         baseJpegQuality = quality.coerceIn(40, 95)
         effectiveJpegQuality.set(baseJpegQuality)
         activeLensIndex = lensIdx.coerceAtLeast(0)
+        lastW = targetWidth
+        lastH = targetHeight
         lastError.set("")
 
         var producer = surfaceProducer
@@ -330,6 +337,7 @@ class AirCastCameraEngine {
         val entry = lenses[activeLensIndex]
         mirrorHorizontal.set(entry.isFront)
         if (entry.isFront) torchEnabled.set(false)
+        exposureIndex = 0
         if (previewRunning.get()) {
             mainHandler.post { bindCameraUseCases() }
         }
@@ -341,6 +349,8 @@ class AirCastCameraEngine {
         targetFps = fps.coerceIn(15, 60)
         baseJpegQuality = quality.coerceIn(40, 95)
         effectiveJpegQuality.set(baseJpegQuality)
+        lastW = targetWidth
+        lastH = targetHeight
         if (previewRunning.get()) {
             mainHandler.post {
                 surfaceProducer?.setSize(minOf(targetWidth, 1280), minOf(targetHeight, 720))
@@ -356,6 +366,26 @@ class AirCastCameraEngine {
 
     fun applyMirror(enabled: Boolean) {
         mirrorHorizontal.set(enabled)
+    }
+
+    fun applyLowLight(enabled: Boolean) {
+        lowLight = enabled
+        if (previewRunning.get()) {
+            mainHandler.post { bindCameraUseCases() }
+        }
+    }
+
+    fun applyExposure(index: Int) {
+        exposureIndex = index
+        val cam = activeCamera ?: return
+        val range = cam.cameraInfo.exposureState.exposureCompensationRange
+        val clamped = index.coerceIn(range.lower, range.upper)
+        exposureIndex = clamped
+        mainHandler.post {
+            try {
+                cam.cameraControl.setExposureCompensationIndex(clamped)
+            } catch (_: Exception) {}
+        }
     }
 
     fun applyTorch(enabled: Boolean): Boolean {
@@ -461,6 +491,7 @@ class AirCastCameraEngine {
 
     // Telemetry & capability readers
     fun readTextureId(): Long = textureId.get()
+    fun readFrameSize(): Int = (lastW shl 16) or (lastH and 0xFFFF)
     fun readPreviewRotation(): Int = previewRotation.get()
     fun readLensCount(): Int = lenses.size
     fun readLensLabel(index: Int): String = lenses.getOrNull(index)?.label ?: "Camera"
@@ -468,6 +499,10 @@ class AirCastCameraEngine {
     fun hasTorch(): Boolean = activeCamera?.cameraInfo?.hasFlashUnit() == true
     fun readMinZoom(): Float = activeCamera?.cameraInfo?.zoomState?.value?.minZoomRatio ?: 1.0f
     fun readMaxZoom(): Float = activeCamera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 4.0f
+    fun readMinExposure(): Int =
+        activeCamera?.cameraInfo?.exposureState?.exposureCompensationRange?.lower ?: 0
+    fun readMaxExposure(): Int =
+        activeCamera?.cameraInfo?.exposureState?.exposureCompensationRange?.upper ?: 0
     fun readEffectiveQuality(): Int = effectiveJpegQuality.get()
     fun readCapturedTotal(): Int = capturedCount.get()
     fun readSentTotal(): Int = sentCount.get()
@@ -526,10 +561,44 @@ class AirCastCameraEngine {
         activeLensIndex = activeLensIndex.coerceIn(0, lenses.lastIndex)
     }
 
-    private fun pickFpsRange(ranges: Array<Range<Int>>, fps: Int): Range<Int> {
+    /**
+     * Picks AE FPS range:
+     * - Front camera or Low-Light Boost: allows variable [15..30] so AE can lengthen shutter
+     *   in indoor light without locking [30,30] (which causes dark + noisy front video),
+     *   while still delivering 30 FPS in normal light.
+     * - Rear camera (standard): prefers locked [30,30] for rock-solid cadence.
+     */
+    private fun pickFpsRange(ranges: Array<Range<Int>>, fps: Int, allowVariableExposure: Boolean): Range<Int> {
         val ok = ranges.filter { it.upper >= fps }
         val bestUpper = ok.minOfOrNull { it.upper } ?: return Range(fps, fps)
-        return ok.filter { it.upper == bestUpper }.maxByOrNull { it.lower } ?: Range(fps, fps)
+        val candidates = ok.filter { it.upper == bestUpper }
+        if (allowVariableExposure) {
+            val adaptive = candidates.filter { it.lower <= 15 }.maxByOrNull { it.lower }
+            if (adaptive != null) return adaptive
+            return candidates.minByOrNull { it.lower } ?: Range(fps, fps)
+        }
+        return candidates.maxByOrNull { it.lower } ?: Range(fps, fps)
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun applyCamera2QualityOptions(ext: Camera2Interop.Extender<*>, fpsRange: Range<Int>) {
+        ext.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+            .setCaptureRequestOption(
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            )
+            .setCaptureRequestOption(
+                CaptureRequest.EDGE_MODE,
+                CaptureRequest.EDGE_MODE_FAST
+            )
+            .setCaptureRequestOption(
+                CaptureRequest.NOISE_REDUCTION_MODE,
+                CaptureRequest.NOISE_REDUCTION_MODE_FAST
+            )
+            .setCaptureRequestOption(
+                CaptureRequest.CONTROL_AF_MODE,
+                CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+            )
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
@@ -541,7 +610,7 @@ class AirCastCameraEngine {
         if (lenses.isEmpty()) return
 
         val entry = lenses[activeLensIndex.coerceIn(0, lenses.lastIndex)]
-        val fpsRange = pickFpsRange(entry.fpsRanges, targetFps)
+        val fpsRange = pickFpsRange(entry.fpsRanges, targetFps, allowVariableExposure = entry.isFront || lowLight)
         val mainExec = ContextCompat.getMainExecutor(act)
 
         // Cap local preview at 720p so ISP doesn't throttle when streaming 1080p
@@ -557,8 +626,7 @@ class AirCastCameraEngine {
 
         val previewBuilder = Preview.Builder()
             .setResolutionSelector(previewSelector)
-        Camera2Interop.Extender(previewBuilder)
-            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+        applyCamera2QualityOptions(Camera2Interop.Extender(previewBuilder), fpsRange)
         val preview = previewBuilder.build()
         preview.setSurfaceProvider { request ->
             val res = request.resolution
@@ -585,8 +653,7 @@ class AirCastCameraEngine {
             .setResolutionSelector(analysisSelector)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
-        Camera2Interop.Extender(analysisBuilder)
-            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+        applyCamera2QualityOptions(Camera2Interop.Extender(analysisBuilder), fpsRange)
         val analysis = analysisBuilder.build()
         analysis.setAnalyzer(analysisExecutor) { image ->
             processImageProxy(image, entry.isFront)
@@ -598,6 +665,14 @@ class AirCastCameraEngine {
             activeCamera = cam
             previewRotation.set(cam.cameraInfo.sensorRotationDegrees)
             syncPipParams()
+
+            val expRange = cam.cameraInfo.exposureState.exposureCompensationRange
+            val clampedExp = exposureIndex.coerceIn(expRange.lower, expRange.upper)
+            exposureIndex = clampedExp
+            try {
+                cam.cameraControl.setExposureCompensationIndex(clampedExp)
+            } catch (_: Exception) {}
+
             if (torchEnabled.get() && cam.cameraInfo.hasFlashUnit()) {
                 cam.cameraControl.enableTorch(true)
             } else {
@@ -610,10 +685,13 @@ class AirCastCameraEngine {
 
     private fun processImageProxy(image: ImageProxy, isFront: Boolean) {
         try {
-            if (!streamingActive.get()) return
-
             val w = image.width
             val h = image.height
+            lastW = w
+            lastH = h
+
+            if (!streamingActive.get()) return
+
             val rotation = image.imageInfo.rotationDegrees
             val timestampMs = SystemClock.elapsedRealtime()
 

@@ -40,6 +40,12 @@ object AirCastCameraBridge {
     fun applyMirror(enabled: Boolean) = engine().applyMirror(enabled)
 
     @Keep @JvmStatic
+    fun applyLowLight(enabled: Boolean) = engine().applyLowLight(enabled)
+
+    @Keep @JvmStatic
+    fun applyExposure(index: Int) = engine().applyExposure(index)
+
+    @Keep @JvmStatic
     fun applyTorch(enabled: Boolean): Boolean = engine().applyTorch(enabled)
 
     @Keep @JvmStatic
@@ -59,6 +65,9 @@ object AirCastCameraBridge {
 
     @Keep @JvmStatic
     fun readTextureId(): Long = engine().readTextureId()
+
+    @Keep @JvmStatic
+    fun readFrameSize(): Int = engine().readFrameSize()
 
     @Keep @JvmStatic
     fun readLensCount(): Int = engine().readLensCount()
@@ -89,6 +98,12 @@ object AirCastCameraBridge {
 
     @Keep @JvmStatic
     fun readMaxZoom(): Float = engine().readMaxZoom()
+
+    @Keep @JvmStatic
+    fun readMinExposure(): Int = engine().readMinExposure()
+
+    @Keep @JvmStatic
+    fun readMaxExposure(): Int = engine().readMaxExposure()
 
     @Keep @JvmStatic
     fun readEffectiveQuality(): Int = engine().readEffectiveQuality()

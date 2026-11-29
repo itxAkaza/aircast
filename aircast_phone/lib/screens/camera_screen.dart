@@ -110,6 +110,7 @@ class CameraScreen extends StatelessWidget {
       }
 
       final connected = client.isConnected.value;
+      final hasExposure = cam.maxExposure.value > cam.minExposure.value;
 
       return Scaffold(
         backgroundColor: const Color(0xFF0E0E10),
@@ -194,7 +195,7 @@ class CameraScreen extends StatelessWidget {
                                   ),
                                 ),
 
-                              // Live Telemetry + Stage Timing Overlay Badge
+                              // Live Telemetry + Actual Resolution + Stage Timing Overlay Badge
                               Positioned(
                                 top: 10,
                                 left: 10,
@@ -209,7 +210,7 @@ class CameraScreen extends StatelessWidget {
                                     ),
                                     child: Text(
                                       streaming
-                                          ? 'LIVE • ${cam.sentFps.value} FPS • ${cam.mbps.value.toStringAsFixed(1)} Mbps • Q${cam.effectiveQuality.value}\n'
+                                          ? 'LIVE • ${cam.actualWidth.value}x${cam.actualHeight.value} • ${cam.sentFps.value} FPS • ${cam.mbps.value.toStringAsFixed(1)} Mbps • Q${cam.effectiveQuality.value}\n'
                                           'conv ${cam.convMs.value.toStringAsFixed(1)}ms • jpeg ${cam.jpegMs.value.toStringAsFixed(1)}ms • send ${cam.sendMs.value.toStringAsFixed(1)}ms'
                                           : 'PREVIEW • ${cam.preset.value.label}',
                                       style: TextStyle(
@@ -259,7 +260,16 @@ class CameraScreen extends StatelessWidget {
                     label: Text(streaming ? 'Stop Camera' : 'Start Camera'),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
+                IconButton.filledTonal(
+                  tooltip: 'Low-Light Boost',
+                  onPressed: cam.toggleLowLight,
+                  icon: Icon(
+                    cam.lowLightBoost.value ? Icons.wb_sunny : Icons.wb_sunny_outlined,
+                    color: cam.lowLightBoost.value ? Colors.amberAccent : null,
+                  ),
+                ),
+                const SizedBox(width: 4),
                 IconButton.filledTonal(
                   tooltip: 'Toggle Torch',
                   onPressed: cam.hasTorch.value ? cam.toggleTorch : null,
@@ -268,7 +278,7 @@ class CameraScreen extends StatelessWidget {
                     color: cam.torchEnabled.value ? Colors.amberAccent : null,
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 4),
                 IconButton.filledTonal(
                   tooltip: 'Mirror Horizontal',
                   onPressed: cam.toggleMirror,
@@ -316,7 +326,7 @@ class CameraScreen extends StatelessWidget {
 
             const SizedBox(height: 16),
 
-            // Zoom & JPEG Quality Sliders
+            // Zoom, Exposure & JPEG Quality Sliders
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
@@ -342,6 +352,28 @@ class CameraScreen extends StatelessWidget {
                     max: cam.maxZoom.value > cam.minZoom.value ? cam.maxZoom.value : cam.minZoom.value + 1.0,
                     onChanged: cam.updateZoom,
                   ),
+                  if (hasExposure) ...[
+                    const Divider(color: Colors.white12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Exposure (Brightness)', style: TextStyle(fontWeight: FontWeight.w600)),
+                        Text(
+                          '${cam.exposureIndex.value > 0 ? '+' : ''}${cam.exposureIndex.value} EV',
+                          style: const TextStyle(fontFamily: 'monospace', color: Colors.amberAccent),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: cam.exposureIndex.value
+                          .clamp(cam.minExposure.value, cam.maxExposure.value)
+                          .toDouble(),
+                      min: cam.minExposure.value.toDouble(),
+                      max: cam.maxExposure.value.toDouble(),
+                      divisions: (cam.maxExposure.value - cam.minExposure.value).clamp(1, 48),
+                      onChanged: (v) => cam.updateExposure(v.round()),
+                    ),
+                  ],
                   const Divider(color: Colors.white12),
                   Row(
                     children: [
@@ -362,8 +394,8 @@ class CameraScreen extends StatelessWidget {
                   Slider(
                     value: cam.jpegQuality.value.toDouble(),
                     min: 45,
-                    max: 90,
-                    divisions: 9,
+                    max: 95,
+                    divisions: 10,
                     onChanged: (v) => cam.updateQuality(v.round()),
                   ),
                 ],
