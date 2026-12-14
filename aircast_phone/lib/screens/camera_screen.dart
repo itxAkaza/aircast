@@ -3,14 +3,18 @@ import 'package:get/get.dart';
 import 'package:shared_protocol/shared_protocol.dart';
 import '../controller/camera_stream_controller.dart';
 import '../controller/client_controller.dart';
+import 'studio_controls.dart';
 
 class CameraScreen extends StatelessWidget {
-  const CameraScreen({super.key});
+  const CameraScreen({super.key, this.combined = false});
+  final bool combined;
 
   @override
   Widget build(BuildContext context) {
     final client = Get.find<ClientController>();
-    final cam = Get.put(CameraStreamController());
+    final cam = combined
+        ? Get.find<CameraStreamController>()
+        : Get.put(CameraStreamController());
 
     return Obx(() {
       final streaming = cam.isStreaming.value;
@@ -93,7 +97,7 @@ class CameraScreen extends StatelessWidget {
                   const SizedBox(height: 10),
                   Text(
                     streaming
-                        ? 'AirCast Streaming (${cam.sentFps.value} FPS)'
+                        ? 'VoxCam Streaming (${cam.sentFps.value} FPS)'
                         : 'OLED Blackout Active',
                     style: const TextStyle(color: Colors.white24, fontSize: 13),
                   ),
@@ -116,7 +120,7 @@ class CameraScreen extends StatelessWidget {
         backgroundColor: const Color(0xFF0E0E10),
         appBar: AppBar(
           backgroundColor: const Color(0xFF16161A),
-          title: const Text('AirCast Camera — Phase 3C'),
+          title: Text(combined ? 'Mic + Camera' : 'VoxCam Camera'),
           actions: [
             IconButton(
               tooltip: 'Picture-in-Picture',
@@ -210,7 +214,7 @@ class CameraScreen extends StatelessWidget {
                                     ),
                                     child: Text(
                                       streaming
-                                          ? 'LIVE • ${cam.actualWidth.value}x${cam.actualHeight.value} • ${cam.sentFps.value} FPS • ${cam.mbps.value.toStringAsFixed(1)} Mbps • Q${cam.effectiveQuality.value}\n'
+                                          ? '${cam.sentFps.value > 0 ? "SENDING" : "WAITING"} • ${cam.actualWidth.value}x${cam.actualHeight.value} • ${cam.sentFps.value} FPS • ${cam.mbps.value.toStringAsFixed(1)} Mbps • Q${cam.effectiveQuality.value}\n'
                                           'conv ${cam.convMs.value.toStringAsFixed(1)}ms • jpeg ${cam.jpegMs.value.toStringAsFixed(1)}ms • send ${cam.sendMs.value.toStringAsFixed(1)}ms'
                                           : 'PREVIEW • ${cam.preset.value.label}',
                                       style: TextStyle(
@@ -243,6 +247,8 @@ class CameraScreen extends StatelessWidget {
 
             const SizedBox(height: 14),
 
+            if (combined) StudioControls(camera: cam),
+
             // Start / Stop + Quick Action Buttons
             Row(
               children: [
@@ -253,11 +259,11 @@ class CameraScreen extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(vertical: 15),
                       backgroundColor: streaming ? Colors.redAccent : Colors.deepOrangeAccent,
                     ),
-                    onPressed: (!connected && !streaming) || !cam.isCameraReady.value
+                    onPressed: (!connected && !streaming && !cam.resumePending.value) || !cam.isCameraReady.value
                         ? null
-                        : () => streaming ? cam.stopStreaming() : cam.startStreaming(),
+                        : () => streaming || cam.resumePending.value ? cam.stopStreaming() : cam.startStreaming(),
                     icon: Icon(streaming ? Icons.stop : Icons.videocam),
-                    label: Text(streaming ? 'Stop Camera' : 'Start Camera'),
+                    label: Text(streaming || cam.resumePending.value ? 'Stop Camera' : 'Start Camera'),
                   ),
                 ),
                 const SizedBox(width: 8),

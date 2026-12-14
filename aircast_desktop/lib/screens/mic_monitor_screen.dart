@@ -10,13 +10,13 @@ class MicMonitorScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final server = Get.find<ServerController>();
-    final mon = Get.put(MicMonitorController());
+    final mon = Get.find<MicMonitorController>();
 
     return Scaffold(
       backgroundColor: const Color(0xFF0E0E10),
       appBar: AppBar(
         backgroundColor: const Color(0xFF16161A),
-        title: const Text('AirCast Mic Monitor — Phase 2B'),
+        title: const Text('VoxCam Mic Monitor'),
         actions: [
           TextButton.icon(
             onPressed: mon.initializeAudioHardware,
@@ -288,7 +288,7 @@ class _VbCableSetupCard extends StatelessWidget {
                 '1. Press Win + R, type mmsys.cpl, and press Enter.\n'
                 '2. Open the Recording tab, right-click "CABLE Output", and click Enable.\n'
                 '3. Click Re-check Device above.'
-                : 'AirCast routes your phone mic into VB-Cable so Discord, games, and Zoom recognize it as a standard Windows microphone:\n'
+                : 'VoxCam routes your phone mic into VB-Cable so Discord, games, and Zoom recognize it as a standard Windows microphone:\n'
                 '1. Click "Download VB-Cable" to open the official VB-Audio website and download the Windows VBCABLE Driver Pack.\n'
                 '2. Extract the downloaded ZIP file into a folder.\n'
                 '3. Right-click the Windows x64 Setup installer inside the extracted folder -> Run as administrator -> Install Driver.\n'

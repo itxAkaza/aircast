@@ -8,8 +8,10 @@ import '../services/foreground_mic_service.dart';
 import 'client_controller.dart';
 
 class MicController extends GetxController {
+  MicController({AudioRecorder? recorder}) : _recorder = recorder ?? AudioRecorder();
+
   final ClientController client = Get.find<ClientController>();
-  final AudioRecorder _recorder = AudioRecorder();
+  final AudioRecorder _recorder;
 
   final RxBool isStreaming = false.obs;
   final RxBool isBusy = false.obs;
@@ -39,6 +41,19 @@ class MicController extends GetxController {
   double _pendingRawLevel = 0.0;
   bool _pendingClipping = false;
   int _packetsCounter = 0;
+  bool _hasVideo = false;
+  bool _cancelStart = false;
+  bool _serviceRunning = false;
+
+  String get _streamingStatus => _serviceRunning
+      ? 'Streaming 48 kHz mono PCM'
+      : 'Streaming in foreground only';
+
+  void setVideoActive(bool active) {
+    if (_hasVideo == active) return;
+    _hasVideo = active;
+    if (isStreaming.value) _syncConfigToDesktop();
+  }
 
   AudioConfig get currentConfig => AudioConfig(
     sampleRate: AudioConfig.defaultSampleRate,
@@ -47,7 +62,7 @@ class MicController extends GetxController {
     isMuted: isMuted.value,
     noiseSuppression: noiseSuppression.value,
     echoCancellation: echoCancellation.value,
-    mode: StreamMode.mic,
+    mode: _hasVideo ? StreamMode.both : StreamMode.mic,
   );
 
   @override
@@ -59,6 +74,7 @@ class MicController extends GetxController {
 
     // Handle connection drops & seamless auto-resume when Wi-Fi recovers
     _connectionWorker = ever(client.isConnected, (bool connected) {
+      if (!connected && isBusy.value) _cancelStart = true;
       if (!isStreaming.value) return;
 
       if (connected) {
@@ -66,13 +82,13 @@ class MicController extends GetxController {
         _pcmAccumulator.clear();
         _syncConfigToDesktop();
         client.sendControl({'cmd': 'audio_state', 'streaming': true});
-        statusText.value = 'Streaming 48 kHz Mono PCM (Lock-safe)';
+        statusText.value = _streamingStatus;
         _refreshNotification();
       } else if (client.isReconnecting.value) {
         // Keep mic & FGS alive so Android 14+ lets us resume while locked
         statusText.value = 'Connection lost — auto-reconnecting...';
         ForegroundMicService.updateStatus(
-          title: 'AirCast Reconnecting...',
+          title: 'VoxCam Reconnecting...',
           text: 'Waiting for PC (${client.lastHost.value})',
           isMuted: isMuted.value,
         );
@@ -145,11 +161,13 @@ class MicController extends GetxController {
     }
 
     isBusy.value = true;
+    _cancelStart = false;
     statusText.value = 'Checking microphone permission...';
 
     try {
       // 1. Must verify RECORD_AUDIO BEFORE starting a microphone FGS on Android 14+
       final permitted = await _recorder.hasPermission();
+      if (_cancelStart || !client.isConnected.value) return;
       if (!permitted) {
         statusText.value = 'Microphone permission denied';
         Get.snackbar(
@@ -162,15 +180,16 @@ class MicController extends GetxController {
 
       // 2. Start lock-screen Foreground Service (WakeLock + Wi-Fi Lock)
       if (!keepServiceAlive) {
-        final fgsStarted = await ForegroundMicService.start(
+        _serviceRunning = await ForegroundMicService.start(
           serverName: client.serverName.value,
           isMuted: isMuted.value,
         );
-        if (!fgsStarted) {
+        if (!_serviceRunning) {
           client.log('Warning: Foreground service did not start cleanly');
         }
       }
 
+      if (_cancelStart || !client.isConnected.value) return;
       _pcmAccumulator.clear();
       _syncConfigToDesktop();
 
@@ -189,6 +208,7 @@ class MicController extends GetxController {
         ),
       );
 
+      if (_cancelStart || !client.isConnected.value) return;
       _audioSub = stream.listen(
         _onRawPcmChunk,
         onError: (e) {
@@ -204,19 +224,31 @@ class MicController extends GetxController {
       );
 
       isStreaming.value = true;
-      statusText.value = 'Streaming 48 kHz Mono PCM (Lock-safe)';
+      statusText.value = _streamingStatus;
       client.sendControl({'cmd': 'audio_state', 'streaming': true});
-      client.log('Mic streaming started (Foreground Service active)');
-      await refreshBatteryStatus();
+      client.log(_streamingStatus);
     } catch (e) {
       client.log('Failed to start mic: $e');
       statusText.value = 'Error: $e';
-      await _cleanupRecorder();
-      if (!keepServiceAlive) {
-        await ForegroundMicService.stop();
-      }
     } finally {
-      isBusy.value = false;
+      try {
+        if (!isStreaming.value) {
+          if (_cancelStart) statusText.value = 'Mic start cancelled';
+          await _cleanupRecorder();
+          await _stopService();
+        }
+      } finally {
+        isBusy.value = false;
+      }
+    }
+  }
+
+  Future<void> _stopService() async {
+    _serviceRunning = false;
+    try {
+      await ForegroundMicService.stop();
+    } catch (error) {
+      client.log('Mic service stop failed: $error');
     }
   }
 
@@ -269,14 +301,17 @@ class MicController extends GetxController {
     String reason = 'Stopped',
     bool keepServiceAlive = false,
   }) async {
-    if (isBusy.value && !isStreaming.value) return;
+    if (isBusy.value && !isStreaming.value) {
+      _cancelStart = true;
+      return;
+    }
     isBusy.value = true;
+    isStreaming.value = false;
     try {
       await _cleanupRecorder();
       if (!keepServiceAlive) {
-        await ForegroundMicService.stop();
+        await _stopService();
       }
-      isStreaming.value = false;
       _pendingRawLevel = 0.0;
       meterLevel.value = 0.0;
       statusText.value = reason;
@@ -291,6 +326,7 @@ class MicController extends GetxController {
 
   void toggleMute() {
     isMuted.value = !isMuted.value;
+    _pcmAccumulator.clear();
     _syncConfigToDesktop();
     if (isStreaming.value) {
       _refreshNotification();
@@ -326,12 +362,16 @@ class MicController extends GetxController {
       reason: 'Applying audio filter...',
       keepServiceAlive: true,
     );
+    if (_cancelStart || !client.isConnected.value) {
+      await _stopService();
+      return;
+    }
     await startStreaming(keepServiceAlive: true);
   }
 
   void _refreshNotification() {
     ForegroundMicService.updateStatus(
-      title: isMuted.value ? 'AirCast Mic (Muted)' : 'AirCast Mic Active',
+      title: isMuted.value ? 'VoxCam Mic (Muted)' : 'VoxCam Mic Active',
       text: 'Streaming 48 kHz PCM to ${client.serverName.value}',
       isMuted: isMuted.value,
     );
@@ -363,9 +403,9 @@ class MicController extends GetxController {
     _reconnectingWorker?.dispose();
     _uiMeterTimer?.cancel();
     _statsTimer?.cancel();
-    _cleanupRecorder();
-    ForegroundMicService.stop();
-    _recorder.dispose();
+    _cancelStart = true;
+    _cleanupRecorder().whenComplete(_recorder.dispose);
+    _stopService();
     super.onClose();
   }
 }

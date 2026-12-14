@@ -48,6 +48,10 @@ class PacketDecoder {
       final type = header.getUint8(0);
       final length = header.getUint32(1, Endian.big);
 
+      if (length > 64 * 1024) {
+        reset();
+        throw const FormatException('Control or audio payload exceeds 64 KiB');
+      }
       if (bytes.length - offset < 5 + length) break;
 
       final payload = Uint8List.sublistView(

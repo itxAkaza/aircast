@@ -1,17 +1,19 @@
+import '../services/native_video_service.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import '../services/native_video_service.dart';
+import '../controller/video_server_controller.dart';
 
 class VcamTestController extends GetxController {
-  final NativeVideoService video = NativeVideoService();
+  final camera = Get.find<VideoServerController>();
+  NativeVideoService get video => camera.video;
 
   final RxBool isLoaded = false.obs;
   final RxBool isRegistered = false.obs;
   final RxBool isPatternRunning = false.obs;
   final RxInt framesPublished = 0.obs;
   final RxInt approxFps = 0.obs;
-  final RxString statusMessage = 'Checking AirCast Camera registration...'.obs;
+  final RxString statusMessage = 'Checking virtual camera registration...'.obs;
 
   Timer? _pollTimer;
   int _lastFrames = 0;
@@ -40,7 +42,7 @@ class VcamTestController extends GetxController {
     isRegistered.value = video.isVcamRegistered;
     isPatternRunning.value = video.isTestRunning;
     statusMessage.value = isRegistered.value
-        ? 'AirCast Camera is registered in Windows (1280x720 @ 30 FPS — YUY2 & RGB24).'
+        ? 'Virtual camera registered (720p at 30 FPS). If Windows still shows the old name, click Refresh Registration.'
         : 'Virtual camera not registered yet. Click Register below (1-time UAC prompt).';
   }
 
@@ -49,7 +51,7 @@ class VcamTestController extends GetxController {
     refreshStatus();
     if (res == 1) {
       statusMessage.value = register
-          ? 'Registered! Restart OBS / Discord / Chrome if already open to detect "AirCast Camera".'
+          ? 'Registered! Restart OBS / Discord / Chrome if already open to detect "VoxCam Camera".'
           : 'Unregistered cleanly.';
     } else if (res == 0) {
       statusMessage.value = 'UAC prompt was cancelled.';
@@ -61,24 +63,19 @@ class VcamTestController extends GetxController {
   }
 
   void toggleTestPattern() {
-    if (isPatternRunning.value) {
-      video.stopTestPattern();
-      isPatternRunning.value = false;
-      approxFps.value = 0;
-      statusMessage.value = 'Test pattern stopped (AirCast Camera will hold 1s then show Standby slate).';
-    } else {
-      final ok = video.startTestPattern();
-      isPatternRunning.value = ok;
-      statusMessage.value = ok
-          ? 'Streaming live 1280x720 @ 30 FPS moving SMPTE bars into Shared Memory!'
-          : 'Failed to open Shared Memory.';
+    if (camera.isReceivingVideo.value) {
+      statusMessage.value = 'Stop phone video before starting test bars.';
+      return;
     }
+    camera.toggleTestPattern();
+    isPatternRunning.value = camera.isTestPatternRunning.value;
+    statusMessage.value = camera.statusMessage.value;
   }
 
   @override
   void onClose() {
     _pollTimer?.cancel();
-    video.dispose();
+    camera.refreshRegistrationStatus();
     super.onClose();
   }
 }
@@ -94,7 +91,7 @@ class VcamTestScreen extends StatelessWidget {
       backgroundColor: const Color(0xFF0E0E10),
       appBar: AppBar(
         backgroundColor: const Color(0xFF16161A),
-        title: const Text('AirCast Virtual Camera — Phase 3A Spike'),
+        title: const Text('VoxCam Virtual Camera'),
         actions: [
           TextButton.icon(
             onPressed: c.refreshStatus,
@@ -135,7 +132,7 @@ class VcamTestScreen extends StatelessWidget {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          reg ? 'AirCast Camera: Registered' : 'AirCast Camera: Not Registered',
+                          reg ? 'Virtual Camera: Registered' : 'Virtual Camera: Not Registered',
                           style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                         ),
                       ),
@@ -150,6 +147,11 @@ class VcamTestScreen extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 12),
+                  if (reg)
+                    TextButton(
+                      onPressed: () => c.toggleRegistration(true),
+                      child: const Text('Refresh Registration'),
+                    ),
                   Text(
                     c.statusMessage.value,
                     style: const TextStyle(color: Colors.white70, fontSize: 13),
@@ -219,7 +221,7 @@ class VcamTestScreen extends StatelessWidget {
                     '1. Click "Register Virtual Camera" and accept the Windows UAC prompt.\n'
                     '2. Click "Start 30 FPS Test Bars".\n'
                     '3. Open OBS Studio (Add -> Video Capture Device), Discord (Settings -> Voice & Video), '
-                    'or Chrome (webcamtests.com) and select "AirCast Camera".\n'
+                    'or Chrome (webcamtests.com) and select "VoxCam Camera".\n'
                     '4. Verify smooth moving SMPTE color bars + orange bouncing box, then click "Stop Test Bars" '
                     'and confirm it cleanly switches to the dark Standby slate without freezing the app.',
                 style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.5),

@@ -19,7 +19,7 @@ class VideoServerController extends GetxController {
   final RxBool isTestPatternRunning = false.obs;
   final RxBool isVideoClientConnected = false.obs;
   final RxBool isReceivingVideo = false.obs;
-  final RxString statusMessage = 'Initializing AirCast Video Engine...'.obs;
+  final RxString statusMessage = 'Initializing VoxCam Video Engine...'.obs;
 
   // Controls
   final Rx<VideoFitMode> fitMode = VideoFitMode.fill.obs;
@@ -42,8 +42,8 @@ class VideoServerController extends GetxController {
 
   ServerSocket? _videoServer;
   Socket? _videoClient;
-  final VideoStreamDecoder _decoder = VideoStreamDecoder();
-  bool _clientAuthenticated = false;
+  final _pending = <Socket>{};
+  int _previewGeneration = 0;
 
   Timer? _statsTimer;
   Timer? _previewTimer;
@@ -71,12 +71,16 @@ class VideoServerController extends GetxController {
     isEngineReady.value = video.initEngine();
     refreshRegistrationStatus();
     _applyTransforms();
-    await _startVideoServer();
+    await startVideoServer();
 
     _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       final stale = DateTime.now().difference(_lastVideoFrameAt).inMilliseconds > 1500;
       if (stale && isReceivingVideo.value) {
+        server.videoActive = false;
+        server.videoDelay.clear();
+        server.audioDelay.clear();
         isReceivingVideo.value = false;
+        _clearPreview();
         if (!isTestPatternRunning.value) video.markIdle();
       }
 
@@ -115,6 +119,7 @@ class VideoServerController extends GetxController {
       final rgba = video.copyPreviewRgba();
       if (rgba == null) return;
 
+      final generation = _previewGeneration;
       _decodingPreviewImage = true;
       ui.decodeImageFromPixels(
         rgba,
@@ -122,6 +127,11 @@ class VideoServerController extends GetxController {
         NativeVideoService.previewHeight,
         ui.PixelFormat.rgba8888,
             (ui.Image img) {
+          if (generation != _previewGeneration || isClosed) {
+            img.dispose();
+            _decodingPreviewImage = false;
+            return;
+          }
           final old = previewImage.value;
           previewImage.value = img;
           old?.dispose();
@@ -131,36 +141,52 @@ class VideoServerController extends GetxController {
     });
   }
 
-  Future<void> _startVideoServer() async {
+  Future<int?> startVideoServer({int port = AirCastConstants.defaultVideoPort}) async {
+    server.onSessionEnded = _resetVideoClient;
     try {
       await _videoServer?.close();
       _videoServer = await ServerSocket.bind(
         InternetAddress.anyIPv4,
-        AirCastConstants.defaultVideoPort,
+        port,
       );
-      server.log('Video TCP server listening on port ${AirCastConstants.defaultVideoPort}');
+      server.log('Video TCP server listening on port ${_videoServer!.port}');
       _videoServer!.listen(_handleVideoConnection);
+      return _videoServer!.port;
     } catch (e) {
       statusMessage.value = 'Port ${AirCastConstants.defaultVideoPort} bind failed: $e';
       server.log('Video server error: $e');
+      return null;
     }
   }
 
   void _handleVideoConnection(Socket socket) {
-    final old = _videoClient;
-    _videoClient = socket;
-    _clientAuthenticated = false;
-    _decoder.reset();
-    old?.destroy();
+    final decoder = VideoStreamDecoder();
+    final tokenAtConnect = server.activeSessionToken.value;
+    if (tokenAtConnect.isEmpty) {
+      socket.destroy();
+      return;
+    }
+    _pending.add(socket);
+    final deadline = Timer(const Duration(seconds: 5), () {
+      if (_pending.remove(socket)) socket.destroy();
+    });
+    void finish() {
+      deadline.cancel();
+      _pending.remove(socket);
+      socket.destroy();
+      if (_videoClient == socket) _resetVideoClient();
+    }
 
     socket.setOption(SocketOption.tcpNoDelay, true);
-    server.log('Incoming video connection from ${socket.remoteAddress.address}');
-
     socket.listen(
-          (chunk) {
-        if (_videoClient != socket) return;
+      (chunk) {
+        if (tokenAtConnect != server.activeSessionToken.value ||
+            (_videoClient != socket && !_pending.contains(socket))) {
+          finish();
+          return;
+        }
         try {
-          final packets = _decoder.addChunk(chunk);
+          final packets = decoder.addChunk(chunk);
           if (packets.isEmpty) return;
 
           // Process auth packets first; for JPEG frames, drain-to-latest
@@ -171,18 +197,21 @@ class VideoServerController extends GetxController {
             if (pkt.type == VideoFramePacket.typeAuth) {
               final token = utf8.decode(pkt.payload, allowMalformed: true).trim();
               final expected = server.activeSessionToken.value;
-              if (expected.isEmpty || token != expected) {
+              if (_videoClient == socket || expected.isEmpty || token != expected) {
                 server.log('Rejected unauthorized video stream');
-                socket.destroy();
+                finish();
                 return;
               }
-              _clientAuthenticated = true;
+              deadline.cancel();
+              _pending.remove(socket);
+              _resetVideoClient();
+              _videoClient = socket;
               isVideoClientConnected.value = true;
               if (isTestPatternRunning.value) toggleTestPattern();
               server.log('Video stream authenticated on port ${AirCastConstants.defaultVideoPort}');
             } else if (pkt.type == VideoFramePacket.typeJpegFrame) {
-              if (!_clientAuthenticated) {
-                socket.destroy();
+              if (_videoClient != socket) {
+                finish();
                 return;
               }
               if (latestFrame != null) skipped++;
@@ -197,31 +226,43 @@ class VideoServerController extends GetxController {
             _lastVideoFrameAt = DateTime.now();
             if (!isReceivingVideo.value) isReceivingVideo.value = true;
 
-            video.pushJpeg(
-              latestFrame.payload,
-              rotation: latestFrame.rotation,
-              mirror: latestFrame.isMirrored,
-              timestampMs: latestFrame.timestampMs,
-            );
+            server.videoActive = true;
+            if (privacyCut.value) return;
+            final frame = latestFrame;
+            final delay = server.remoteAudioStreaming.value ? -server.syncOffsetMs.value : 0;
+            server.videoDelay.submit(delay, () {
+              video.pushJpeg(
+                frame.payload,
+                rotation: frame.rotation,
+                mirror: frame.isMirrored,
+                timestampMs: frame.timestampMs,
+              );
+            });
           }
         } on FormatException catch (e) {
           server.log('Dropped corrupt video stream: $e');
-          socket.destroy();
+          finish();
         }
       },
-      onError: (_) {
-        if (_videoClient == socket) _resetVideoClient();
-      },
-      onDone: () {
-        if (_videoClient == socket) _resetVideoClient();
-      },
+      onError: (Object error) => finish(),
+      onDone: finish,
+      cancelOnError: true,
     );
   }
 
+  void _clearPreview() {
+    _previewGeneration++;
+    previewImage.value?.dispose();
+    previewImage.value = null;
+  }
+
   void _resetVideoClient() {
+    _videoClient?.destroy();
     _videoClient = null;
-    _clientAuthenticated = false;
-    _decoder.reset();
+    server.videoActive = false;
+    server.videoDelay.clear();
+    server.audioDelay.clear();
+    _clearPreview();
     isVideoClientConnected.value = false;
     isReceivingVideo.value = false;
     if (!isTestPatternRunning.value) {
@@ -233,7 +274,7 @@ class VideoServerController extends GetxController {
     if (!video.load()) return;
     isVcamRegistered.value = video.isVcamRegistered;
     statusMessage.value = isVcamRegistered.value
-        ? 'AirCast Camera registered (1280×720 @ 30 FPS — YUY2 & RGB24)'
+        ? 'Virtual camera registered (1280×720 @ 30 FPS — YUY2 & RGB24)'
         : 'Virtual camera not registered yet. Click Register (1-time UAC prompt).';
   }
 
@@ -242,7 +283,7 @@ class VideoServerController extends GetxController {
     refreshRegistrationStatus();
     if (res == 1) {
       statusMessage.value = register
-          ? 'Registered! Restart OBS / Discord / Chrome if already open to detect "AirCast Camera".'
+          ? 'Registered! Restart OBS / Discord / Chrome if already open to detect "VoxCam Camera".'
           : 'Unregistered cleanly.';
     } else if (res == 0) {
       statusMessage.value = 'UAC prompt cancelled.';
@@ -254,14 +295,19 @@ class VideoServerController extends GetxController {
   }
 
   void toggleTestPattern() {
+    if (isReceivingVideo.value && !isTestPatternRunning.value) {
+      statusMessage.value = 'Stop phone video before starting test bars.';
+      return;
+    }
     if (isTestPatternRunning.value) {
       video.stopTestPattern();
+      _clearPreview();
       isTestPatternRunning.value = false;
-      statusMessage.value = 'Test bars stopped (AirCast Camera shows dark Standby slate).';
+      statusMessage.value = 'Test bars stopped (the virtual camera shows its standby screen).';
     } else {
       if (video.startTestPattern()) {
         isTestPatternRunning.value = true;
-        statusMessage.value = 'Streaming live 1280×720 @ 30 FPS SMPTE bars to AirCast Camera.';
+        statusMessage.value = 'Streaming live 1280×720 @ 30 FPS SMPTE bars to the virtual camera.';
       }
     }
   }
@@ -283,18 +329,17 @@ class VideoServerController extends GetxController {
 
   void togglePrivacyCut() {
     privacyCut.value = !privacyCut.value;
+    server.videoDelay.clear();
     video.setPrivacyCut(privacyCut.value);
     if (privacyCut.value) {
-      previewImage.value?.dispose();
-      previewImage.value = null;
+      _clearPreview();
     }
   }
 
   void togglePreviewEnabled() {
     previewEnabled.value = !previewEnabled.value;
     if (!previewEnabled.value) {
-      previewImage.value?.dispose();
-      previewImage.value = null;
+      _clearPreview();
     }
   }
 
@@ -334,8 +379,12 @@ class VideoServerController extends GetxController {
     }
     _statsTimer?.cancel();
     _previewTimer?.cancel();
-    previewImage.value?.dispose();
-    _videoClient?.destroy();
+    server.onSessionEnded = null;
+    for (final socket in _pending) {
+      socket.destroy();
+    }
+    _pending.clear();
+    _resetVideoClient();
     _videoServer?.close();
     video.dispose();
     super.onClose();

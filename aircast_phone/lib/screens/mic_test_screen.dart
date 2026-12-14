@@ -17,7 +17,7 @@ class MicTestScreen extends StatelessWidget {
       backgroundColor: const Color(0xFF0E0E10),
       appBar: AppBar(
         backgroundColor: const Color(0xFF16161A),
-        title: const Text('AirCast Mic — Phase 2C'),
+        title: const Text('VoxCam Mic'),
       ),
       body: Obx(() {
         final connected = client.isConnected.value;

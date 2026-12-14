@@ -123,7 +123,7 @@ class CameraMonitorScreen extends StatelessWidget {
       backgroundColor: const Color(0xFF0E0E10),
       appBar: AppBar(
         backgroundColor: const Color(0xFF16161A),
-        title: const Text('AirCast Camera Monitor — Phase 3B'),
+        title: const Text('VoxCam Camera Monitor'),
         actions: [
           FilledButton.tonalIcon(
             onPressed: c.togglePipMode,
@@ -177,7 +177,7 @@ class CameraMonitorScreen extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            reg ? 'AirCast Camera: Registered' : 'AirCast Camera: Not Registered',
+                            reg ? 'Virtual Camera: Registered' : 'Virtual Camera: Not Registered',
                             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                           ),
                           const SizedBox(height: 2),
@@ -255,7 +255,7 @@ class CameraMonitorScreen extends StatelessWidget {
                     else
                       const Center(
                         child: Text(
-                          'Waiting for Phone Camera on Port 4821 — or click "Test Bars" to verify AirCast Camera',
+                          'Waiting for Phone Camera on Port 4821 — or click "Test Bars" to verify the virtual camera',
                           style: TextStyle(color: Colors.white54),
                         ),
                       ),

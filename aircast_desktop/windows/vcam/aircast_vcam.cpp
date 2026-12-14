@@ -585,7 +585,7 @@ namespace {
         }
         STDMETHODIMP QueryVendorInfo(LPWSTR* pVendorInfo) override {
             if (!pVendorInfo) return E_POINTER;
-            const wchar_t* vendor = L"PixelPlot AirCast";
+            const wchar_t* vendor = L"PixelPlot VoxCam";
             const size_t bytes = (std::wcslen(vendor) + 1) * sizeof(wchar_t);
             *pVendorInfo = static_cast<LPWSTR>(CoTaskMemAlloc(bytes));
             if (!*pVendorInfo) return E_OUTOFMEMORY;
@@ -1139,7 +1139,7 @@ STDAPI DllRegisterServer() {
                 aircast::kVcamFriendlyName,
                 &moniker,
                 &CLSID_VideoInputDeviceCategory,
-                aircast::kVcamFriendlyName,
+                aircast::kVcamInstanceName,
                 &rf2);
         if (moniker) moniker->Release();
         mapper->Release();
@@ -1155,7 +1155,7 @@ STDAPI DllUnregisterServer() {
     if (SUCCEEDED(CoCreateInstance(CLSID_FilterMapper2, nullptr, CLSCTX_INPROC_SERVER,
                                    IID_IFilterMapper2, reinterpret_cast<void**>(&mapper))) && mapper) {
         mapper->UnregisterFilter(&CLSID_VideoInputDeviceCategory,
-                                 aircast::kVcamFriendlyName,
+                                 aircast::kVcamInstanceName,
                                  aircast::CLSID_AirCastVcam);
         mapper->Release();
     }

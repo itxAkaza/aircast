@@ -39,7 +39,7 @@ class ForegroundMicService {
     FlutterForegroundTask.init(
       androidNotificationOptions: AndroidNotificationOptions(
         channelId: 'aircast_mic_stream',
-        channelName: 'AirCast Live Microphone',
+        channelName: 'VoxCam Live Microphone',
         channelDescription:
         'Keeps your phone microphone streaming while the screen is locked.',
         channelImportance: NotificationChannelImportance.LOW,
@@ -89,7 +89,7 @@ class ForegroundMicService {
     init();
     await ensureNotificationPermission();
 
-    final title = isMuted ? 'AirCast Mic (Muted)' : 'AirCast Mic Active';
+    final title = isMuted ? 'VoxCam Mic (Muted)' : 'VoxCam Mic Active';
     final text = 'Streaming 48 kHz PCM to $serverName';
     final buttons = _buildButtons(isMuted: isMuted);
 

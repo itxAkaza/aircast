@@ -1,3 +1,4 @@
+import '../services/av_delay.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
@@ -18,6 +19,17 @@ class ServerController extends GetxController {
 
   /// Synced live from the connected phone.
   final Rx<AudioConfig> remoteAudioConfig = const AudioConfig().obs;
+  final syncOffsetMs = 0.obs;
+  final audioDelay = AvDelay();
+  final videoDelay = AvDelay();
+  bool videoActive = false;
+
+  void setSyncOffset(int milliseconds) {
+    audioDelay.clear();
+    videoDelay.clear();
+    syncOffsetMs.value = milliseconds.clamp(-250, 250);
+  }
+
   final RxBool remoteAudioStreaming = false.obs;
 
   /// Hook for MicMonitorController (and Phase 2B C++ audio router).
@@ -26,7 +38,8 @@ class ServerController extends GetxController {
 
   ServerSocket? _server;
   Socket? _client;
-  final PacketDecoder _decoder = PacketDecoder();
+  final _pending = <Socket>{};
+  void Function()? onSessionEnded;
 
   String get qrData => PairingPayload(
     host: selectedIp.value,
@@ -92,6 +105,7 @@ class ServerController extends GetxController {
     try {
       await _server?.close();
       _server = await ServerSocket.bind(InternetAddress.anyIPv4, port.value);
+      port.value = _server!.port;
       isServerRunning.value = true;
       log('TCP Server listening on port ${port.value}');
 
@@ -105,30 +119,60 @@ class ServerController extends GetxController {
     final remote = '${socket.remoteAddress.address}:${socket.remotePort}';
     log('Incoming connection from $remote');
 
-    _client?.destroy();
-    _decoder.reset();
-    _client = socket;
-    socket.setOption(SocketOption.tcpNoDelay, true);
-
-    socket.listen(
-          (Uint8List data) {
-        for (final packet in _decoder.addChunk(data)) {
-          _handlePacket(packet, socket);
-        }
-      },
-      onError: (e) {
-        log('Socket error: $e');
-        _resetClient();
-      },
-      onDone: () {
+    final decoder = PacketDecoder();
+    _pending.add(socket);
+    final deadline = Timer(const Duration(seconds: 5), () {
+      if (_pending.remove(socket)) socket.destroy();
+    });
+    void finish() {
+      deadline.cancel();
+      _pending.remove(socket);
+      socket.destroy();
+      if (_client == socket) {
         log('Client disconnected ($remote)');
         _resetClient();
+      }
+    }
+
+    socket.setOption(SocketOption.tcpNoDelay, true);
+    socket.listen(
+      (data) {
+        try {
+          for (final packet in decoder.addChunk(data)) {
+            if (_client != socket && !_pending.contains(socket)) return;
+            _handlePacket(packet, socket);
+            if (_client == socket) {
+              deadline.cancel();
+            } else {
+              _pending.remove(socket);
+              deadline.cancel();
+              socket.close().whenComplete(socket.destroy).ignore();
+              return;
+            }
+          }
+        } on FormatException {
+          finish();
+        } on TypeError {
+          finish();
+        } on SocketException {
+          finish();
+        }
       },
+      onError: (Object error) => finish(),
+      onDone: finish,
+      cancelOnError: true,
     );
   }
 
   void _handlePacket(AirCastPacket packet, Socket socket) {
+    final paired = socket == _client;
+    if (!paired && packet.type != PacketType.control) {
+      throw const FormatException('Expected handshake');
+    }
     if (packet.type == PacketType.audio) {
+      if (packet.payload.length != AudioConfig.frameBytes20ms) {
+        throw const FormatException('Invalid PCM frame size');
+      }
       onAudioPacket?.call(packet.payload);
       return;
     }
@@ -138,7 +182,11 @@ class ServerController extends GetxController {
     final msg = packet.toJson();
     final cmd = msg['cmd'] as String?;
 
+    if (!paired && cmd != 'handshake') {
+      throw const FormatException('Expected handshake');
+    }
     if (cmd == 'handshake') {
+      if (paired) throw const FormatException('Duplicate handshake');
       final token = msg['token'] as String? ?? '';
       final device = msg['device'] as String? ?? 'Android Device';
 
@@ -151,8 +199,6 @@ class ServerController extends GetxController {
           'ok': false,
           'error': 'Too many failed PIN attempts. Wait ${secs}s.',
         }));
-        socket.flush();
-        socket.close();
         return;
       }
 
@@ -170,13 +216,17 @@ class ServerController extends GetxController {
           'ok': false,
           'error': 'Invalid pairing PIN',
         }));
-        socket.flush();
-        socket.close();
         return;
       }
 
       _failedPinAttempts = 0;
       _pinLockedUntil = null;
+      _pending.remove(socket);
+      if (_client != null) {
+        _client!.destroy();
+        _resetClient();
+      }
+      _client = socket;
       activeSessionToken.value = _generateSessionToken();
       isClientConnected.value = true;
       connectedDevice.value = device;
@@ -198,7 +248,11 @@ class ServerController extends GetxController {
     } else if (cmd == 'audio_config') {
       final cfgMap = msg['config'] as Map<String, dynamic>?;
       if (cfgMap != null) {
-        remoteAudioConfig.value = AudioConfig.fromJson(cfgMap);
+        final config = AudioConfig.fromJson(cfgMap);
+        if (config.isMuted && !remoteAudioConfig.value.isMuted) {
+          onAudioReconfig?.call();
+        }
+        remoteAudioConfig.value = config;
         log('Audio config: ${remoteAudioConfig.value.sampleRate}Hz, '
             'gain=${remoteAudioConfig.value.gain}x, '
             'muted=${remoteAudioConfig.value.isMuted}, '
@@ -207,6 +261,10 @@ class ServerController extends GetxController {
     } else if (cmd == 'audio_state') {
       final streaming = (msg['streaming'] as bool?) ?? false;
       remoteAudioStreaming.value = streaming;
+      if (!streaming) {
+        videoDelay.clear();
+        onAudioReconfig?.call();
+      }
       log(streaming ? 'Phone started mic stream' : 'Phone stopped mic stream');
     } else if (cmd == 'audio_reconfig') {
       onAudioReconfig?.call();
@@ -215,6 +273,10 @@ class ServerController extends GetxController {
   }
 
   void disconnectClient() {
+    for (final socket in _pending) {
+      socket.destroy();
+    }
+    _pending.clear();
     _client?.destroy();
     _resetClient();
     log('Disconnected client manually');
@@ -222,7 +284,9 @@ class ServerController extends GetxController {
 
   void _resetClient() {
     _client = null;
-    _decoder.reset();
+    onAudioReconfig?.call();
+    onSessionEnded?.call();
+    setSyncOffset(0);
     isClientConnected.value = false;
     activeSessionToken.value = '';
     connectedDevice.value = '';
@@ -239,6 +303,11 @@ class ServerController extends GetxController {
   @override
   void onClose() {
     _client?.destroy();
+    for (final socket in _pending) {
+      socket.destroy();
+    }
+    _pending.clear();
+    setSyncOffset(0);
     _server?.close();
     super.onClose();
   }

@@ -47,6 +47,8 @@ namespace {
     std::mutex g_queueMutex;
     std::condition_variable g_queueCv;
     PendingJpeg g_pending;
+    // Invalidate work already decoding when a stream ends or privacy cut is applied.
+    uint64_t g_videoGeneration = 0; // protected by g_queueMutex
     std::atomic<bool> g_decoderRunning{false};
     std::thread g_decoderThread;
 
@@ -234,6 +236,7 @@ namespace {
         PendingJpeg job;
 
         while (g_decoderRunning.load(std::memory_order_acquire)) {
+            uint64_t generation;
             {
                 std::unique_lock<std::mutex> lock(g_queueMutex);
                 g_queueCv.wait_for(lock, std::chrono::milliseconds(100), [] {
@@ -242,6 +245,7 @@ namespace {
                 if (!g_decoderRunning.load(std::memory_order_acquire)) break;
                 if (!g_pending.hasData) continue;
 
+                generation = g_videoGeneration;
                 job.bytes.swap(g_pending.bytes);
                 job.rotation = g_pending.rotation;
                 job.mirror = g_pending.mirror;
@@ -274,6 +278,8 @@ namespace {
             UINT srcW = 0, srcH = 0;
             if (FAILED(frame->GetSize(&srcW, &srcH)) || srcW == 0 || srcH == 0) continue;
 
+            if (srcW > 4096 || srcH > 4096) continue;
+
             ComPtr<IWICFormatConverter> converter;
             if (FAILED(factory->CreateFormatConverter(&converter))) continue;
             if (FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA,
@@ -302,6 +308,8 @@ namespace {
                 const int32_t fitMode = g_fitMode.load(std::memory_order_relaxed);
 
                 transformBgraTo1280x720(decodeBuf.data(), srcW, srcH, dstSlot, totalRot, totalMirror, fitMode);
+                std::lock_guard<std::mutex> guard(g_queueMutex);
+                if (generation != g_videoGeneration || g_privacyCut.load()) continue;
                 g_shmWriter.commitWriteSlot(job.timestampMs);
                 updatePreviewFromBgra1280x720(dstSlot);
 
@@ -487,13 +495,20 @@ AIRCAST_API void video_set_privacy_cut(int32_t enabled) {
     const bool cut = (enabled != 0);
     g_privacyCut.store(cut, std::memory_order_release);
     if (cut) {
+        std::lock_guard<std::mutex> guard(g_queueMutex);
+        ++g_videoGeneration;
+        g_pending.hasData = false;
         g_shmWriter.markIdle();
         clearPreviewBuffer();
     }
 }
 
 AIRCAST_API void video_mark_idle() {
+    std::lock_guard<std::mutex> guard(g_queueMutex);
+    ++g_videoGeneration;
+    g_pending.hasData = false;
     g_shmWriter.markIdle();
+    clearPreviewBuffer();
 }
 
 AIRCAST_API int32_t video_get_frames_decoded() {

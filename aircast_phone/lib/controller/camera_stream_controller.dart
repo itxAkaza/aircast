@@ -48,10 +48,11 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
 
   Timer? _statsTimer;
   Worker? _connWorker;
+  Worker? _retryWorker;
   int _lastCaptured = 0;
   int _lastSent = 0;
   int _lastBytes = 0;
-  bool _wantedStreamingBeforeDrop = false;
+  final resumePending = false.obs;
 
   @override
   void onInit() {
@@ -60,11 +61,18 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
 
     _connWorker = ever(client.isConnected, (bool connected) {
       if (!connected && isStreaming.value) {
-        _wantedStreamingBeforeDrop = client.isReconnecting.value;
-        stopStreaming(reason: 'Wi-Fi dropped — waiting to reconnect...');
-      } else if (connected && _wantedStreamingBeforeDrop) {
-        _wantedStreamingBeforeDrop = false;
+        final retry = client.isReconnecting.value;
+        stopStreaming(reason: retry ? 'Waiting to reconnect…' : 'Disconnected');
+        resumePending.value = retry;
+      } else if (connected && resumePending.value) {
+        resumePending.value = false;
         startStreaming();
+      }
+    });
+    _retryWorker = ever(client.isReconnecting, (bool retrying) {
+      if (!retrying && !client.isConnected.value) {
+        resumePending.value = false;
+        statusText.value = 'Disconnected';
       }
     });
 
@@ -104,8 +112,20 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
       final errStr = _readAndReleaseString(AirCastCameraBridge.readLastError());
       if (errStr.isNotEmpty) {
         statusText.value = errStr;
+      } else if (isStreaming.value) {
+        statusText.value = sentFps.value > 0
+            ? 'Sending video to ${client.serverName.value}'
+            : 'Waiting for video frames…';
       }
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && Platform.isAndroid &&
+        !isCameraReady.value && AirCastCameraBridge.hasCameraPermission()) {
+      initPreview();
+    }
   }
 
   @override
@@ -165,6 +185,7 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
 
     // Give CameraX a brief moment to bind lenses asynchronously
     await Future.delayed(const Duration(milliseconds: 500));
+    if (isClosed) return;
     _refreshCameraCapabilities();
   }
 
@@ -192,7 +213,7 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
   }
 
   void startStreaming() {
-    if (!isCameraReady.value) return;
+    if (isClosed || isStreaming.value || !isCameraReady.value) return;
     if (!client.isConnected.value || client.sessionToken.value.isEmpty) {
       statusText.value = 'Connect to PC first (missing session token)';
       return;
@@ -214,12 +235,15 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
         convMs.value = 0.0;
         jpegMs.value = 0.0;
         sendMs.value = 0.0;
-        statusText.value = 'Streaming ${preset.value.label} to ${client.serverName.value}';
+        statusText.value = 'Connecting video to ${client.serverName.value}…';
         client.log('Camera streaming started on port ${client.videoPort.value}');
       } else {
         final err = _readAndReleaseString(AirCastCameraBridge.readLastError());
         statusText.value = err.isEmpty ? 'Failed to start video stream' : err;
       }
+    } catch (error) {
+      isStreaming.value = false;
+      statusText.value = 'Camera start failed: $error';
     } finally {
       hostJ.release();
       tokenJ.release();
@@ -227,7 +251,8 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
   }
 
   void stopStreaming({String reason = 'Camera stopped'}) {
-    AirCastCameraBridge.stopStreaming();
+    resumePending.value = false;
+    if (isStreaming.value) AirCastCameraBridge.stopStreaming();
     isStreaming.value = false;
     captureFps.value = 0;
     sentFps.value = 0;
@@ -259,6 +284,7 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
     exposureIndex.value = 0;
 
     await Future.delayed(const Duration(milliseconds: 350));
+    if (isClosed) return;
     _refreshCameraCapabilities();
   }
 
@@ -332,6 +358,7 @@ class CameraStreamController extends GetxController with WidgetsBindingObserver 
     WidgetsBinding.instance.removeObserver(this);
     _statsTimer?.cancel();
     _connWorker?.dispose();
+    _retryWorker?.dispose();
     if (Platform.isAndroid) {
       AirCastCameraBridge.stopCamera();
     }

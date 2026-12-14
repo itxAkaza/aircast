@@ -1,3 +1,5 @@
+import '../controller/mic_monitor_controller.dart';
+import 'av_test_screen.dart';
 import 'package:aircast_desktop/controller/server_controller.dart';
 import 'package:aircast_desktop/controller/video_server_controller.dart';
 import 'package:aircast_desktop/screens/camera_monitor_screen.dart';
@@ -13,6 +15,9 @@ class ServerScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = Get.put(ServerController());
+    if (!Get.isRegistered<MicMonitorController>()) {
+      Get.put(MicMonitorController(), permanent: true);
+    }
     if (!Get.isRegistered<VideoServerController>()) {
       Get.put(VideoServerController(), permanent: true);
     }
@@ -21,8 +26,13 @@ class ServerScreen extends StatelessWidget {
       backgroundColor: const Color(0xFF0E0E10),
       appBar: AppBar(
         backgroundColor: const Color(0xFF16161A),
-        title: const Text('AirCast Desktop — Phase 2A'),
+        title: const Text('VoxCam'),
         actions: [
+          FilledButton.icon(
+            onPressed: () => Get.to(() => const AvTestScreen()),
+            icon: const Icon(Icons.spatial_audio),
+            label: const Text('A/V Test'),
+          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: FilledButton.icon(
@@ -39,7 +49,7 @@ class ServerScreen extends StatelessWidget {
           FilledButton.tonalIcon(
             onPressed: () => Get.to(() => const VcamTestScreen()),
             icon: const Icon(Icons.videocam),
-            label: const Text('Virtual Cam (3A)'),
+            label: const Text('Virtual Camera'),
           ),
 
           IconButton(

@@ -132,9 +132,6 @@ class AirCastCameraEngine {
     private val senderGen = AtomicInteger(0)
     @Volatile private var senderThread: Thread? = null
     @Volatile private var videoSocket: Socket? = null
-    @Volatile private var currentHost: String = ""
-    @Volatile private var currentPort: Int = 4821
-    @Volatile private var currentSessionToken: String = ""
 
     // Telemetry counters & stage EMA timings (microseconds)
     private val seqCounter = AtomicInteger(0)
@@ -252,6 +249,7 @@ class AirCastCameraEngine {
 
         val providerFuture = ProcessCameraProvider.getInstance(act)
         providerFuture.addListener({
+            if (!previewRunning.get()) return@addListener
             try {
                 cameraProvider = providerFuture.get()
                 discoverLenses()
@@ -271,6 +269,7 @@ class AirCastCameraEngine {
         setKeepScreenOn(false)
 
         mainHandler.post {
+            if (previewRunning.get()) return@post
             try {
                 cameraProvider?.unbindAll()
             } catch (_: Exception) {}
@@ -287,9 +286,6 @@ class AirCastCameraEngine {
             return false
         }
         stopStreaming()
-        currentHost = host.trim()
-        currentPort = port
-        currentSessionToken = sessionToken.trim()
         seqCounter.set(0)
         capturedCount.set(0)
         sentCount.set(0)
@@ -301,11 +297,13 @@ class AirCastCameraEngine {
         effectiveJpegQuality.set(baseJpegQuality)
         lastError.set("")
 
+        val gen = senderGen.incrementAndGet()
         streamingActive.set(true)
         syncPipParams()
         senderRunning.set(true)
-        val gen = senderGen.incrementAndGet()
-        senderThread = Thread({ senderLoop(gen) }, "AirCast-VideoSender-$gen").apply {
+        senderThread = Thread({
+            senderLoop(gen, host.trim(), port, sessionToken.trim())
+        }, "AirCast-VideoSender-$gen").apply {
             priority = Thread.NORM_PRIORITY + 1
             start()
         }
@@ -321,13 +319,13 @@ class AirCastCameraEngine {
             latestPendingFrame.set(null)
             senderSignal.notifyAll()
         }
+        val oldSocket = synchronized(senderSignal) {
+            videoSocket.also { videoSocket = null }
+        }
         try {
-            videoSocket?.close()
+            oldSocket?.close()
         } catch (_: Exception) {}
-        videoSocket = null
-        try {
-            senderThread?.join(500)
-        } catch (_: Exception) {}
+        senderThread?.interrupt()
         senderThread = null
     }
 
@@ -690,6 +688,7 @@ class AirCastCameraEngine {
             lastW = w
             lastH = h
 
+            val generation = senderGen.get()
             if (!streamingActive.get()) return
 
             val rotation = image.imageInfo.rotationDegrees
@@ -727,14 +726,11 @@ class AirCastCameraEngine {
 
                     if (jpegBytes.isEmpty() || jpegBytes.size > MAX_FRAME_BYTES) return@execute
 
-                    capturedCount.incrementAndGet()
-                    val prev = latestPendingFrame.getAndSet(
-                        EncodedFrame(seq, timestampMs, w, h, rotation, flags, jpegBytes)
-                    )
-                    if (prev != null) {
-                        droppedCount.incrementAndGet()
-                    }
                     synchronized(senderSignal) {
+                        if (generation != senderGen.get() || !streamingActive.get()) return@execute
+                        capturedCount.incrementAndGet()
+                        val frame = EncodedFrame(seq, timestampMs, w, h, rotation, flags, jpegBytes)
+                        if (latestPendingFrame.getAndSet(frame) != null) droppedCount.incrementAndGet()
                         senderSignal.notify()
                     }
                 } catch (e: Exception) {
@@ -817,7 +813,7 @@ class AirCastCameraEngine {
         return true
     }
 
-    private fun senderLoop(gen: Int) {
+    private fun senderLoop(gen: Int, host: String, port: Int, token: String) {
         val headerBuf = ByteBuffer.allocate(HEADER_SIZE).order(ByteOrder.BIG_ENDIAN)
 
         while (senderRunning.get() && senderGen.get() == gen) {
@@ -826,14 +822,17 @@ class AirCastCameraEngine {
                 socket = Socket()
                 socket.tcpNoDelay = true
                 socket.sendBufferSize = 96 * 1024
-                socket.trafficClass = 0x28
-                socket.connect(InetSocketAddress(currentHost, currentPort), 4000)
-                videoSocket = socket
+                synchronized(senderSignal) {
+                    if (senderGen.get() != gen) return
+                    videoSocket = socket
+                }
+                socket.connect(InetSocketAddress(host, port), 4000)
+                if (senderGen.get() != gen) return
 
                 val out = BufferedOutputStream(socket.getOutputStream(), 96 * 1024)
 
                 // Step 1: Authenticate Port 4821 with active sessionToken
-                val tokenBytes = currentSessionToken.toByteArray(Charsets.UTF_8)
+                val tokenBytes = token.toByteArray(Charsets.UTF_8)
                 writePacket(
                     out, headerBuf,
                     type = TYPE_AUTH,
@@ -847,17 +846,13 @@ class AirCastCameraEngine {
 
                 // Step 2: Pump latest JPEG frames with adaptive quality backoff
                 while (senderRunning.get() && senderGen.get() == gen) {
-                    var frame = latestPendingFrame.getAndSet(null)
-                    if (frame == null) {
-                        synchronized(senderSignal) {
-                            frame = latestPendingFrame.getAndSet(null)
-                            if (frame == null && senderRunning.get() && senderGen.get() == gen) {
-                                senderSignal.wait(100)
-                                frame = latestPendingFrame.getAndSet(null)
-                            }
+                    val f = synchronized(senderSignal) {
+                        if (latestPendingFrame.get() == null && senderGen.get() == gen) {
+                            senderSignal.wait(100)
                         }
-                    }
-                    val f = frame ?: continue
+                        if (senderGen.get() != gen) return
+                        latestPendingFrame.getAndSet(null)
+                    } ?: continue
 
                     val t0 = System.nanoTime()
                     writePacket(
@@ -897,7 +892,9 @@ class AirCastCameraEngine {
                 try {
                     socket?.close()
                 } catch (_: Exception) {}
-                if (videoSocket === socket) videoSocket = null
+                synchronized(senderSignal) {
+                    if (videoSocket === socket) videoSocket = null
+                }
             }
         }
     }

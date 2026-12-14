@@ -4,6 +4,8 @@ import 'package:get/get.dart';
 import 'package:shared_protocol/shared_protocol.dart';
 
 import '../controller/client_controller.dart';
+import '../controller/camera_stream_controller.dart';
+import '../controller/mic_controller.dart';
 import 'camera_screen.dart';
 import 'mic_test_screen.dart';
 import 'qr_scanner_screen.dart';
@@ -16,6 +18,55 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  final _studioOpen = false.obs;
+  Worker? _videoWorker;
+  Worker? _sessionWorker;
+  bool _viewingStudio = false;
+
+  Future<void> _openStudio() async {
+    if (_viewingStudio) return;
+    _viewingStudio = true;
+    if (!_studioOpen.value) {
+      final mic = Get.isRegistered<MicController>()
+          ? Get.find<MicController>()
+          : Get.put(MicController(), permanent: true);
+      final camera = Get.put(CameraStreamController(), permanent: true);
+      _videoWorker = ever(camera.isStreaming, mic.setVideoActive);
+      _sessionWorker = everAll([
+        camera.isStreaming, camera.resumePending,
+        camera.client.isReconnecting,
+      ], (_) => _releaseIdleStudio());
+      _studioOpen.value = true;
+    }
+    try {
+      await Get.to(() => const CameraScreen(combined: true));
+    } finally {
+      _viewingStudio = false;
+      _releaseIdleStudio();
+    }
+  }
+
+  void _releaseIdleStudio() {
+    if (_viewingStudio || !_studioOpen.value) return;
+    final camera = Get.find<CameraStreamController>();
+    if (camera.isStreaming.value ||
+        camera.resumePending.value ||
+        camera.client.isReconnecting.value) {
+      return;
+    }
+    _videoWorker?.dispose();
+    _sessionWorker?.dispose();
+    Get.find<MicController>().setVideoActive(false);
+    Get.delete<CameraStreamController>(force: true);
+    _studioOpen.value = false;
+  }
+
+  Future<void> _stopStudio() async {
+    Get.find<CameraStreamController>().stopStreaming();
+    await Get.find<MicController>().stopStreaming();
+    _releaseIdleStudio();
+  }
+
   final _ipCtrl = TextEditingController();
   final _portCtrl =
   TextEditingController(text: AirCastConstants.defaultPort.toString());
@@ -23,6 +74,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _videoWorker?.dispose();
+    _sessionWorker?.dispose();
     _ipCtrl.dispose();
     _portCtrl.dispose();
     _pinCtrl.dispose();
@@ -38,7 +91,7 @@ class _HomeScreenState extends State<HomeScreen> {
         backgroundColor: const Color(0xFF0E0E10),
         appBar: AppBar(
           backgroundColor: const Color(0xFF16161A),
-          title: const Text('AirCast Phone — Phase 2C'),
+          title: const Text('VoxCam'),
         ),
         body: Padding(
           padding: const EdgeInsets.all(20),
@@ -224,37 +277,40 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  const Text(
-                    'Select Stream Mode',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
+                  if (_studioOpen.value) ...[
+                    FilledButton.icon(
+                      onPressed: _openStudio,
+                      icon: const Icon(Icons.videocam),
+                      label: const Text('Return to Mic + Camera'),
+                    ),
+                    TextButton(onPressed: _stopStudio, child: const Text('Stop all')),
+                  ] else ...[
+                    const Text(
+                      'Select Stream Mode',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        FilledButton.icon(
                           onPressed: () => Get.to(() => const MicTestScreen()),
                           icon: const Icon(Icons.mic),
                           label: const Text('Mic Only'),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: FilledButton.tonalIcon(
+                        FilledButton.tonalIcon(
                           onPressed: () => Get.to(() => const CameraScreen()),
                           icon: const Icon(Icons.videocam),
                           label: const Text('Cam Only'),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: OutlinedButton(
-                          onPressed: null,
-                          child: Text('Both (Ph 3)'),
+                        OutlinedButton(
+                          onPressed: _openStudio,
+                          child: const Text('Both'),
                         ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                  ],
                 ],
 
                 const SizedBox(height: 16),

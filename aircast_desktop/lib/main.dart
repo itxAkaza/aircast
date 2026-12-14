@@ -11,7 +11,7 @@ Future<void> main() async {
     size: Size(1060, 720),
     minimumSize: Size(320, 180),
     center: true,
-    title: 'AirCast Desktop',
+    title: 'VoxCam',
   );
   windowManager.waitUntilReadyToShow(windowOptions, () async {
     await windowManager.show();
@@ -28,7 +28,7 @@ class AirCastDesktopApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return GetMaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'AirCast Desktop',
+      title: 'VoxCam',
       theme: ThemeData.dark(useMaterial3: true),
       home: const ServerScreen(),
     );

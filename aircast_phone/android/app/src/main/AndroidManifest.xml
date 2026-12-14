@@ -15,7 +15,7 @@
         android:required="false" />
 
     <application
-        android:label="aircast_phone"
+        android:label="VoxCam"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
 

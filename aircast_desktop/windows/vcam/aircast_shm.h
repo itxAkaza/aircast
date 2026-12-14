@@ -27,7 +27,9 @@ namespace aircast {
             {0x9c, 0x61, 0x2d, 0x8f, 0x4b, 0x1e, 0x6a, 0x30}
     };
     constexpr wchar_t kVcamClsidStr[] = L"{7A4E9C12-5B8D-4F3A-9C61-2D8F4B1E6A30}";
-    constexpr wchar_t kVcamFriendlyName[] = L"AirCast Camera";
+    constexpr wchar_t kVcamFriendlyName[] = L"VoxCam Camera";
+    // Preserve the DirectShow moniker used by saved camera selections.
+    constexpr wchar_t kVcamInstanceName[] = L"AirCast Camera";
 
     struct alignas(64) ShmHeader {
     uint32_t magic;

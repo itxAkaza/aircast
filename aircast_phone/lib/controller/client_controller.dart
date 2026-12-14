@@ -34,6 +34,8 @@ class ClientController extends GetxController {
   final PacketDecoder _decoder = PacketDecoder();
 
   Timer? _heartbeatTimer;
+  Timer? _handshakeTimer;
+  int _attempt = 0;
   Timer? _reconnectTimer;
   DateTime _lastServerActivity = DateTime.now();
   bool _manualDisconnect = false;
@@ -72,7 +74,7 @@ class ClientController extends GetxController {
     required String token,
     bool fromReconnect = false,
   }) async {
-    if (isConnecting.value) return;
+    if (isConnecting.value || isConnected.value) return;
 
     final cleanHost = host.trim();
     final cleanToken = token.trim();
@@ -81,6 +83,7 @@ class ClientController extends GetxController {
       return;
     }
 
+    final attempt = ++_attempt;
     _manualDisconnect = false;
     _reconnectTimer?.cancel();
     isConnecting.value = true;
@@ -89,6 +92,7 @@ class ClientController extends GetxController {
       isReconnecting.value = false;
       reconnectAttempt.value = 0;
       await _saveCredentials(cleanHost, port, cleanToken);
+      if (attempt != _attempt) return;
       log('Connecting to $cleanHost:$port...');
     }
 
@@ -101,6 +105,10 @@ class ClientController extends GetxController {
         port,
         timeout: const Duration(seconds: 4),
       );
+      if (attempt != _attempt) {
+        socket.destroy();
+        return;
+      }
       socket.setOption(SocketOption.tcpNoDelay, true);
       _socket = socket;
       _lastServerActivity = DateTime.now();
@@ -109,8 +117,17 @@ class ClientController extends GetxController {
             (Uint8List data) {
           if (_socket != socket) return; // Ignore stale socket events
           _lastServerActivity = DateTime.now();
-          for (final packet in _decoder.addChunk(data)) {
-            _handlePacket(packet);
+          try {
+            for (final packet in _decoder.addChunk(data)) {
+              if (_socket != socket) return;
+              _handlePacket(packet);
+            }
+          } on FormatException {
+            log('Invalid desktop packet');
+            _handleUnexpectedDrop();
+          } on TypeError {
+            log('Invalid desktop response');
+            _handleUnexpectedDrop();
           }
         },
         onError: (e) {
@@ -127,12 +144,19 @@ class ClientController extends GetxController {
         },
       );
 
+      _handshakeTimer = Timer(const Duration(seconds: 5), () {
+        if (_socket != socket || isConnected.value) return;
+        log('Pairing timed out');
+        _handleUnexpectedDrop();
+      });
       sendControl({
         'cmd': 'handshake',
         'token': cleanToken,
         'device': Platform.localHostname,
       });
     } catch (e) {
+      if (attempt != _attempt) return;
+      _closeCurrentSocket();
       log(fromReconnect
           ? 'Reconnect #${reconnectAttempt.value} failed'
           : 'Failed to connect: $e');
@@ -141,7 +165,6 @@ class ClientController extends GetxController {
       } else {
         _resetDisconnectedState();
       }
-    } finally {
       isConnecting.value = false;
     }
   }
@@ -186,17 +209,19 @@ class ClientController extends GetxController {
     final msg = packet.toJson();
     final cmd = msg['cmd'] as String?;
 
-    if (cmd == 'handshake_ack') {
+    if (cmd == 'handshake_ack' && isConnecting.value) {
+      _handshakeTimer?.cancel();
       if (msg['ok'] == true) {
         final wasReconnecting = isReconnecting.value;
-        isConnected.value = true;
-        isReconnecting.value = false;
         reconnectAttempt.value = 0;
         _reconnectTimer?.cancel();
         serverName.value = (msg['server'] as String?) ?? 'Windows PC';
         sessionToken.value = (msg['sessionToken'] as String?) ?? '';
         videoPort.value = (msg['videoPort'] as num?)?.toInt() ??
             AirCastConstants.defaultVideoPort;
+        isConnecting.value = false;
+        isConnected.value = true;
+        isReconnecting.value = false;
         _lastServerActivity = DateTime.now();
         _startHeartbeat();
 
@@ -241,6 +266,8 @@ class ClientController extends GetxController {
     _heartbeatTimer?.cancel();
     _closeCurrentSocket();
     _decoder.reset();
+    isConnecting.value = false;
+    isReconnecting.value = !_manualDisconnect && hasSavedServer;
     isConnected.value = false;
     lastPingMs.value = null;
     sessionToken.value = '';
@@ -251,7 +278,6 @@ class ClientController extends GetxController {
       return;
     }
 
-    isReconnecting.value = true;
     _scheduleNextReconnect();
   }
 
@@ -286,6 +312,7 @@ class ClientController extends GetxController {
   }
 
   void disconnect() {
+    _attempt++;
     _manualDisconnect = true;
     _heartbeatTimer?.cancel();
     _reconnectTimer?.cancel();
@@ -295,6 +322,7 @@ class ClientController extends GetxController {
   }
 
   void _closeCurrentSocket() {
+    _handshakeTimer?.cancel();
     final old = _socket;
     _socket = null;
     try {
@@ -304,6 +332,7 @@ class ClientController extends GetxController {
 
   void _resetDisconnectedState() {
     _decoder.reset();
+    isConnecting.value = false;
     isConnected.value = false;
     sessionToken.value = '';
     isReconnecting.value = false;
@@ -320,6 +349,7 @@ class ClientController extends GetxController {
 
   @override
   void onClose() {
+    _attempt++;
     _manualDisconnect = true;
     _heartbeatTimer?.cancel();
     _reconnectTimer?.cancel();

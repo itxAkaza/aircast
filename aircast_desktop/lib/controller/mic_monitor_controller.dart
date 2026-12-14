@@ -48,6 +48,9 @@ class MicMonitorController extends GetxController {
 
     server.onAudioPacket = _handleAudioPacket;
     server.onAudioReconfig = () {
+      server.audioDelay.clear();
+      isReceivingAudio.value = false;
+      meterLevel.value = 0;
       _pendingRawLevel = 0.0;
       _pendingClipping = false;
       nativeAudio.flush();
@@ -127,12 +130,13 @@ class MicMonitorController extends GetxController {
     _bytesInWindow += pcmBytes.length;
     _packetsInWindow++;
 
-    if (isDesktopMuted.value) {
+    if (isDesktopMuted.value || server.remoteAudioConfig.value.isMuted) {
       return;
     }
 
     // Non-blocking push into C++ jitter ring buffer -> VB-Cable + optional Loopback
-    nativeAudio.pushPcm(pcmBytes);
+    final delay = server.videoActive ? server.syncOffsetMs.value : 0;
+    server.audioDelay.submit(delay, () => nativeAudio.pushPcm(pcmBytes));
 
     final stats = PcmUtils.analyze(pcmBytes);
     _pendingRawLevel = stats.level;
@@ -142,6 +146,7 @@ class MicMonitorController extends GetxController {
   void toggleDesktopMute() {
     isDesktopMuted.value = !isDesktopMuted.value;
     if (isDesktopMuted.value) {
+      server.audioDelay.clear();
       nativeAudio.flush();
     }
     server.log(
@@ -169,6 +174,7 @@ class MicMonitorController extends GetxController {
     server.onAudioReconfig = null;
     _uiMeterTimer?.cancel();
     _statsTimer?.cancel();
+    server.audioDelay.clear();
     nativeAudio.dispose();
     super.onClose();
   }

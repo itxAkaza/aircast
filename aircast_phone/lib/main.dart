@@ -16,7 +16,7 @@ class AirCastPhoneApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return GetMaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'AirCast Phone',
+      title: 'VoxCam',
       theme: ThemeData.dark(useMaterial3: true),
       home: const HomeScreen(),
     );
